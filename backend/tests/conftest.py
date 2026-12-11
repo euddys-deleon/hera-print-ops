@@ -39,7 +39,7 @@ def _schema():
 def _clean():
     with get_engine().begin() as conn:
         conn.execute(text(
-            "TRUNCATE audit_log, inventory_movements, material_reservations, printer_channels, "
+            "TRUNCATE integration_deliveries, integrations, api_keys, audit_log, inventory_movements, material_reservations, printer_channels, "
             "printer_capabilities, printers, spools, material_types, user_sessions, users RESTART IDENTITY CASCADE"))
     limiter._hits.clear()
     yield

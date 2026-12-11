@@ -13,6 +13,8 @@ from .models import (
     CapabilityState,
     ConnectionStatus,
     ConnectorType,
+    IntegrationAuth,
+    IntegrationKind,
     MovementKind,
     OperationalStatus,
     PrinterKind,
@@ -331,3 +333,84 @@ class AuditOut(ORM):
     entity_type: str
     entity_id: str | None
     summary: str
+
+
+# ---------------------------------------------------------------- integraciones
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    scopes: list[str] = Field(min_length=1, max_length=10)
+    expires_in_days: int | None = Field(default=90, ge=1, le=365)
+
+
+class ApiKeyOut(ORM):
+    id: uuid.UUID
+    name: str
+    prefix: str
+    scopes: list[str]
+    created_at: datetime
+    expires_at: datetime | None
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+
+
+class ApiKeyCreated(ApiKeyOut):
+    key: str
+
+
+class IntegrationIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    kind: IntegrationKind
+    base_url: str = Field(min_length=8, max_length=500)
+    auth_type: IntegrationAuth = IntegrationAuth.none
+    auth_header_name: str | None = Field(default=None, max_length=60, pattern=r"^[A-Za-z0-9-]+$")
+    secret: str | None = Field(default=None, max_length=2000)
+    events: list[str] = Field(default_factory=list, max_length=20)
+    enabled: bool = True
+
+
+class IntegrationUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=80)
+    base_url: str | None = Field(default=None, min_length=8, max_length=500)
+    auth_type: IntegrationAuth | None = None
+    auth_header_name: str | None = Field(default=None, max_length=60, pattern=r"^[A-Za-z0-9-]+$")
+    secret: str | None = Field(default=None, max_length=2000)  # "" borra el secreto
+    events: list[str] | None = Field(default=None, max_length=20)
+    enabled: bool | None = None
+
+
+class IntegrationOut(ORM):
+    id: uuid.UUID
+    name: str
+    kind: IntegrationKind
+    base_url: str
+    auth_type: IntegrationAuth
+    auth_header_name: str | None
+    has_secret: bool = False
+    events: list[str]
+    enabled: bool
+    last_test_at: datetime | None
+    last_test_ok: bool | None
+    last_test_detail: str | None
+    tools_cache: list | None
+    created_at: datetime
+
+
+class IntegrationCallIn(BaseModel):
+    # API REST
+    method: str = Field(default="GET", pattern=r"^(GET|POST|PUT|PATCH|DELETE)$")
+    path: str = Field(default="", max_length=300)
+    body: dict | list | None = None
+    # MCP
+    tool: str | None = Field(default=None, max_length=120)
+    arguments: dict = Field(default_factory=dict)
+
+
+class DeliveryOut(ORM):
+    id: int
+    action: str
+    ok: bool
+    status_code: int | None
+    duration_ms: int | None
+    error: str | None
+    created_at: datetime

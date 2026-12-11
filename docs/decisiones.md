@@ -34,3 +34,14 @@
 ## ADR-0006 — Paleta de marca
 - **Contexto:** el responsable entregó un degradado de referencia (rosa #FE43A9 → magenta #C833B9 → morado #390454).
 - **Decisión:** fondos morado profundo (#180A24), acento rosa #FF4FB4 para "imprimiendo" y acción principal; degradado completo solo en la pantalla de acceso; estados en verde, ámbar, rojo y azul para no confundirse con el acento.
+
+## ADR-0007 — Integraciones por API y MCP
+- **Contexto:** el responsable pidió que otras herramientas se conecten a HERA y que HERA se conecte a otras, por API o MCP.
+- **Decisión:** un único tipo de credencial para entrar (clave `hera_…`, solo se guarda su SHA-256, permisos = alcances de la clave ∩ rol actual de quien la creó). Servidor MCP con el SDK oficial `mcp` 2.3.0 (Streamable HTTP, sin estado, respuestas JSON) montado en `/mcp` del mismo backend. Salida con lista de destinos validada (anti-SSRF), secretos cifrados con Fernet, webhooks firmados HMAC-SHA256 entregados en segundo plano y registrados.
+- **Límites deliberados:** una clave no crea usuarios, no emite claves ni controla impresoras. La gestión de integraciones exige sesión de persona con `integrations:manage`.
+- **Riesgo conocido:** el SDK MCP v2 es reciente y trae `httpx2`; versión fijada. Los metadatos OAuth que publica el SDK apuntan a HERA, que no emite tokens OAuth: los clientes deben usar la cabecera Bearer con la clave.
+- **Estado:** implementado (PR de integraciones).
+
+## ADR-0008 — Fotos reales de los equipos
+- **Decisión:** las tarjetas usan fotos recortadas de los modelos que entregó el responsable (Adventurer 5M Pro, Creator 5 Pro, AlgoLaser Alpha MK2) con una capa SVG dentro del área de trabajo. La animación solo corre con estado `printing` informado por la máquina; la pieza crece con el avance real y las capas usan el color de las bobinas asignadas a cada canal. Sin foto, se usa el dibujo vectorial.
+- **Nota:** el láser usa conector manual, así que su animación se activará cuando la Fase 5 registre trabajos manuales "en curso" o se verifique su conexión GRBL por red.

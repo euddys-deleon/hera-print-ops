@@ -21,6 +21,8 @@ services:
       HERA_SECRET_KEY: ${HERA_SECRET_KEY:?definir en .env}
       HERA_COOKIE_SECURE: ${HERA_COOKIE_SECURE:-true}
       HERA_ENVIRONMENT: ${HERA_ENVIRONMENT:-production}
+      HERA_PUBLIC_URL: ${HERA_PUBLIC_URL:?definir en .env}
+      HERA_OUTBOUND_ALLOW_PRIVATE: ${HERA_OUTBOUND_ALLOW_PRIVATE:-false}
     depends_on:
       db:
         condition: service_healthy

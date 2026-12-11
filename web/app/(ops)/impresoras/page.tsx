@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import PrinterFigure from "@/components/PrinterFigure";
+import MachineVisual from "@/components/MachineVisual";
 import { can, useSession } from "@/components/Shell";
 import { Button, Field, inputCls, Modal, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
 import { CAP_STATE, CAPABILITY, CONNECTION, duration, grams, stateOf, when } from "@/lib/format";
-import type { Printer } from "@/lib/types";
+import type { Printer, Spool } from "@/lib/types";
 
 type Editing = { mode: "new" } | { mode: "edit"; printer: Printer } | null;
 
@@ -15,11 +15,20 @@ export default function Printers() {
   const [printers, setPrinters] = useState<Printer[] | null>(null);
   const [editing, setEditing] = useState<Editing>(null);
   const [error, setError] = useState<string | null>(null);
+  const [spoolColors, setSpoolColors] = useState<Record<string, string>>({});
   const manage = can(session, "printers:manage");
+  const seeInventory = can(session, "inventory:view");
 
   const load = useCallback(() => {
     api<Printer[]>("/printers").then(setPrinters).catch((e) => setError(e.message));
   }, []);
+  useEffect(() => {
+    // Colores reales de las bobinas asignadas a cada canal (para pintar las capas).
+    if (!seeInventory) return;
+    api<Spool[]>("/spools")
+      .then((ss) => setSpoolColors(Object.fromEntries(ss.filter((s) => s.color_hex).map((s) => [s.id, s.color_hex!]))))
+      .catch(() => undefined);
+  }, [seeInventory]);
   useEffect(load, [load]);
 
   if (error) return <Notice kind="error">{error}</Notice>;
@@ -48,7 +57,7 @@ export default function Printers() {
       ) : (
         <ul className="mt-8 grid gap-6 lg:grid-cols-2">
           {printers.map((p) => (
-            <PrinterCard key={p.id} printer={p} onChange={load} onEdit={() => setEditing({ mode: "edit", printer: p })} />
+            <PrinterCard key={p.id} printer={p} spoolColors={spoolColors} onChange={load} onEdit={() => setEditing({ mode: "edit", printer: p })} />
           ))}
         </ul>
       )}
@@ -64,7 +73,8 @@ export default function Printers() {
   );
 }
 
-function PrinterCard({ printer: p, onChange, onEdit }: { printer: Printer; onChange: () => void; onEdit: () => void }) {
+function PrinterCard({ printer: p, spoolColors, onChange, onEdit }:
+  { printer: Printer; spoolColors: Record<string, string>; onChange: () => void; onEdit: () => void }) {
   const session = useSession();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -93,9 +103,10 @@ function PrinterCard({ printer: p, onChange, onEdit }: { printer: Printer; onCha
   }
 
   return (
-    <li className="grid grid-cols-[9rem_1fr] gap-5 rounded-[6px] border border-plum-700 bg-plum-900 p-5 sm:grid-cols-[11rem_1fr]">
-      <div>
-        <PrinterFigure printer={p} />
+    <li className="grid gap-5 rounded-[6px] border border-plum-700 bg-plum-900 p-5 sm:grid-cols-[13rem_1fr]">
+      <div className="mx-auto w-full max-w-[15rem] sm:max-w-none">
+        <MachineVisual printer={p}
+          channelColors={p.channels.map((c) => (c.spool_id ? spoolColors[c.spool_id] : undefined)).filter((c): c is string => !!c)} />
         <p className={`mt-3 inline-block rounded-[3px] border px-2 py-0.5 text-sm ${st.tone}`}>{st.label}</p>
       </div>
       <div className="min-w-0">
@@ -125,7 +136,7 @@ function PrinterCard({ printer: p, onChange, onEdit }: { printer: Printer; onCha
 
         <dl className="mt-4 space-y-1 text-sm">
           <div className="flex gap-2"><dt className="text-pla-dim">Conexión</dt>
-            <dd>{CONNECTION[p.connection_status] ?? p.connection_status}{p.ip_address && ` · ${p.ip_address}:${p.port ?? ""}`}</dd></div>
+            <dd className="min-w-0 break-words">{CONNECTION[p.connection_status] ?? p.connection_status}{p.ip_address && ` · ${p.ip_address}:${p.port ?? ""}`}</dd></div>
           {p.connector !== "manual" && (
             <div className="flex gap-2"><dt className="text-pla-dim">Última prueba</dt><dd>{when(p.last_checked_at)}{p.firmware_version && ` · firmware ${p.firmware_version}`}</dd></div>
           )}
@@ -220,7 +231,7 @@ function PrinterForm({ printer, onDone }: { printer?: Printer; onDone: () => voi
         <Field label="Conexión" className="sm:col-span-2"
           hint={connector === "manual" ? "Sin control remoto: los trabajos se registran a mano." : "API local en el puerto 8898. Documentación comunitaria; se verifica con la prueba de conexión."}>
           <select value={connector} onChange={(e) => setConnector(e.target.value as Printer["connector"])} className={inputCls}>
-            <option value="flashforge_http">Flashforge en red local (5M, 5M Pro, AD5X)</option>
+            <option value="flashforge_http">Flashforge en red local (5M, 5M Pro, AD5X; Creator 5 Pro por verificar)</option>
             <option value="manual">Manual, sin control remoto</option>
           </select>
         </Field>

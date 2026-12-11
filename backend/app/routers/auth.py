@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..deps import Actor, get_actor, require
+from ..deps import Actor, get_human_actor, require
 from ..models import User, UserSession
 from ..schemas import LoginIn, SessionOut, UserCreate, UserOut
 from ..security import (
@@ -73,7 +73,7 @@ def login(body: LoginIn, request: Request, response: Response, bearer: bool = Fa
 
 
 @router.post("/logout", status_code=204)
-def logout(response: Response, actor: Actor = Depends(get_actor), db: Session = Depends(get_db)):
+def logout(response: Response, actor: Actor = Depends(get_human_actor), db: Session = Depends(get_db)):
     sess = db.get(UserSession, actor.session.id)
     sess.revoked_at = datetime.now(UTC)
     audit.record(db, actor=actor, action="auth.logout", entity_type="user", entity_id=actor.user.id,
@@ -85,7 +85,7 @@ def logout(response: Response, actor: Actor = Depends(get_actor), db: Session = 
 
 
 @router.get("/me", response_model=SessionOut)
-def me(actor: Actor = Depends(get_actor)):
+def me(actor: Actor = Depends(get_human_actor)):
     return _session_out(actor.user, actor.session)
 
 

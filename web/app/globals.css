@@ -76,8 +76,42 @@ body {
   animation: nozzle-travel 2.4s ease-in-out infinite;
 }
 
+/* Animaciones dentro de las fotos de los equipos: solo se aplican con estado "printing". */
+@keyframes toolhead-travel {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(var(--travel)); }
+}
+.toolhead-travel {
+  animation: toolhead-travel 1.8s ease-in-out infinite;
+}
+@keyframes nozzle-glow {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+.nozzle-glow {
+  animation: nozzle-glow 0.9s ease-in-out infinite;
+}
+@keyframes laser-x {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(var(--cols)); }
+}
+@keyframes laser-y {
+  from { transform: translateY(0); }
+  to { transform: translateY(var(--rows)); }
+}
+.laser-raster-x {
+  animation: laser-x 1.1s linear infinite;
+}
+.laser-raster-y {
+  animation: laser-y 14s steps(24) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .nozzle-moving {
+  .nozzle-moving,
+  .toolhead-travel,
+  .nozzle-glow,
+  .laser-raster-x,
+  .laser-raster-y {
     animation: none;
   }
 }

@@ -33,6 +33,16 @@ class Settings(BaseSettings):
 
     cors_origins: list[str] = []
 
+    # URL pública con la que los clientes llegan a HERA (p. ej. https://hera.taller.local).
+    # Se usa para anunciar el endpoint MCP y validar la cabecera Host contra DNS rebinding.
+    public_url: str = "http://localhost:8000"
+
+    # Conexiones salientes (API / MCP / webhooks). Por defecto solo HTTPS hacia Internet.
+    # Activar para permitir herramientas de la red local (p. ej. n8n en 192.168.x.x).
+    outbound_allow_private: bool = False
+    outbound_timeout_s: float = 10.0
+    outbound_max_response_bytes: int = 1_000_000
+
 
 @lru_cache
 def get_settings() -> Settings:

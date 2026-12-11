@@ -354,3 +354,78 @@ class MaterialReservation(Base):
     spool: Mapped[Spool] = relationship()
 
     __table_args__ = (CheckConstraint("grams > 0", name="ck_reservation_positive"),)
+
+
+# ================================================================ integraciones (API / MCP)
+
+class ApiKey(Base):
+    """Clave de acceso para herramientas externas (API REST y servidor MCP).
+
+    Solo se guarda el SHA-256 del secreto; el valor completo se muestra una única vez.
+    Sus permisos efectivos son la intersección de `scopes` con los del rol de quien la creó.
+    """
+    __tablename__ = "api_keys"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(80))
+    prefix: Mapped[str] = mapped_column(String(16), unique=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    scopes: Mapped[list] = mapped_column(JsonType, default=list)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    owner: Mapped[User] = relationship()
+
+
+class IntegrationKind(str, enum.Enum):
+    http_api = "http_api"      # HERA llama a una API REST externa
+    mcp_server = "mcp_server"  # HERA se conecta como cliente a un servidor MCP externo
+    webhook = "webhook"        # HERA envía eventos firmados a una URL
+
+
+class IntegrationAuth(str, enum.Enum):
+    none = "none"
+    bearer = "bearer"
+    header = "header"
+
+
+class Integration(Base):
+    """Conexión saliente de HERA hacia otra herramienta."""
+    __tablename__ = "integrations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    kind: Mapped[IntegrationKind] = mapped_column(_enum(IntegrationKind, "integration_kind"))
+    base_url: Mapped[str] = mapped_column(String(500))
+    auth_type: Mapped[IntegrationAuth] = mapped_column(_enum(IntegrationAuth, "integration_auth"),
+                                                       default=IntegrationAuth.none)
+    auth_header_name: Mapped[str | None] = mapped_column(String(60))
+    # Secreto (token o firma de webhook) cifrado con Fernet. Nunca se devuelve.
+    secret_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    events: Mapped[list] = mapped_column(JsonType, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean)
+    last_test_detail: Mapped[str | None] = mapped_column(String(300))
+    tools_cache: Mapped[list | None] = mapped_column(JsonType)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+
+class IntegrationDelivery(Base):
+    """Registro de cada envío o llamada saliente (traza de auditoría técnica)."""
+    __tablename__ = "integration_deliveries"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    integration_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("integrations.id"), index=True)
+    action: Mapped[str] = mapped_column(String(80))       # evento o herramienta/ruta llamada
+    ok: Mapped[bool] = mapped_column(Boolean)
+    status_code: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

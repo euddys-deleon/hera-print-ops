@@ -26,7 +26,7 @@ from ..models import (
 )
 from ..schemas import ChannelAssign, ConnectionTestOut, PrinterCreate, PrinterOut, PrinterUpdate
 from ..security import CredentialVault, Perm
-from ..services import audit
+from ..services import audit, events
 
 router = APIRouter(prefix="/api/printers", tags=["printers"])
 
@@ -231,6 +231,7 @@ def test_connection(printer_id: uuid.UUID, request: Request,
     now = datetime.now(UTC)
     transport = getattr(request.app.state, "printer_transport", None)
     caps = {c.capability: c for c in p.capabilities}
+    previous = p.connection_status
     snapshot = None
     try:
         with ff.FlashforgeClient(p.ip_address, creds["serial_number"], creds["check_code"],
@@ -265,4 +266,8 @@ def test_connection(printer_id: uuid.UUID, request: Request,
                  summary=f"Prueba de conexión de {p.name}: {'correcta' if ok else 'fallida'}",
                  data={"status": p.connection_status.value, "message": msg})
     db.commit()
+    if previous != p.connection_status:
+        events.publish("impresora.estado", {"printer_id": str(p.id), "name": p.name,
+                                            "previous": previous.value, "current": p.connection_status.value,
+                                            "display_state": display_state(p)})
     return ConnectionTestOut(ok=ok, connection_status=p.connection_status, message=msg, snapshot=snapshot)

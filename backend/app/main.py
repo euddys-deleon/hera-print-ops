@@ -1,18 +1,30 @@
+import contextlib
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
-from .routers import auth, dashboard, inventory, printers
+from .mcp_server import build_mcp
+from .routers import auth, dashboard, integrations, inventory, printers
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    mcp = build_mcp()
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):
+        async with mcp.session_manager.run():
+            yield
+
     app = FastAPI(
         title="HERA — Operaciones de impresión 3D",
-        version="0.1.0",
+        version="0.2.0",
         docs_url="/api/docs" if settings.environment != "production" else None,
         openapi_url="/api/openapi.json" if settings.environment != "production" else None,
+        lifespan=lifespan,
     )
+    app.state.mcp = mcp
     if settings.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
                            allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
@@ -31,8 +43,12 @@ def create_app() -> FastAPI:
     def health():
         return {"status": "ok"}
 
-    for r in (auth.router, auth.users_router, printers.router, inventory.router, dashboard.router):
+    for r in (auth.router, auth.users_router, printers.router, inventory.router, dashboard.router,
+              integrations.router):
         app.include_router(r)
+
+    # Servidor MCP (Streamable HTTP) en /mcp y metadatos OAuth de recurso protegido.
+    app.mount("/", mcp._hera_http_app)
     return app
 
 

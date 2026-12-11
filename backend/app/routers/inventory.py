@@ -35,7 +35,7 @@ from ..schemas import (
     WeighIn,
 )
 from ..security import Perm
-from ..services import audit
+from ..services import audit, events
 from ..services import inventory as inv
 
 router = APIRouter(prefix="/api", tags=["inventory"])
@@ -70,6 +70,23 @@ def spool_out(s: Spool, bal: inv.Balance) -> SpoolOut:
         is_low=s.status not in (SpoolStatus.archived, SpoolStatus.empty) and bal.remaining_g < threshold,
         created_at=s.created_at,
     )
+
+
+def _after_movement(db: Session, s: Spool, mv: InventoryMovement, before_low: bool) -> None:
+    """Publica eventos tras confirmar un movimiento (nunca antes del commit)."""
+    events.publish("inventario.movimiento", {
+        "spool_id": str(s.id), "spool_code": s.code, "movement_id": mv.id, "kind": mv.kind.value,
+        "quantity_g": str(mv.quantity_g), "reason": mv.reason})
+    out = spool_out(s, inv.balances(db, [s.id])[s.id])
+    if out.is_low and not before_low:
+        events.publish("inventario.stock_bajo", {
+            "spool_id": str(s.id), "spool_code": s.code, "material": s.material_type.code,
+            "color_name": s.color_name, "remaining_g": str(out.remaining_g),
+            "threshold_g": str(out.low_stock_threshold_g)})
+
+
+def _is_low(db: Session, s: Spool) -> bool:
+    return spool_out(s, inv.balances(db, [s.id])[s.id]).is_low
 
 
 def _get_spool(db: Session, spool_id: uuid.UUID) -> Spool:
@@ -188,6 +205,7 @@ def list_movements(spool_id: uuid.UUID, actor: Actor = Depends(require(Perm.INVE
 def add_movement(spool_id: uuid.UUID, body: MovementIn, actor: Actor = Depends(require(Perm.INVENTORY_MANAGE)),
                  db: Session = Depends(get_db)):
     s = _get_spool(db, spool_id)
+    was_low = _is_low(db, s)
     try:
         mv = inv.add_movement(db, spool_id=spool_id, kind=body.kind, grams=body.grams, reason=body.reason,
                               actor_id=actor.user.id, reference_type="manual")
@@ -198,6 +216,7 @@ def add_movement(spool_id: uuid.UUID, body: MovementIn, actor: Actor = Depends(r
                  summary=f"{MOVEMENT_LABEL[body.kind]} de {abs(mv.quantity_g)} g en {s.code}"
                  + (f" ({body.reason})" if body.reason else ""), data={"movement_id": mv.id})
     db.commit()
+    _after_movement(db, s, mv, was_low)
     return mv
 
 
@@ -213,6 +232,7 @@ def weigh(spool_id: uuid.UUID, body: WeighIn, actor: Actor = Depends(require(Per
     if net < 0:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "El peso bruto es menor que el de la bobina vacía")
     bal = inv.balances(db, [s.id])[s.id]
+    was_low = _is_low(db, s)
     delta = inv.q(net - bal.remaining_g)
     if delta == 0:
         return None
@@ -226,6 +246,7 @@ def weigh(spool_id: uuid.UUID, body: WeighIn, actor: Actor = Depends(require(Per
     audit.record(db, actor=actor, action="inventory.weigh", entity_type="spool", entity_id=s.id,
                  summary=f"Pesaje de {s.code}: ajuste de {delta} g", data={"movement_id": mv.id})
     db.commit()
+    _after_movement(db, s, mv, was_low)
     return mv
 
 
@@ -256,7 +277,14 @@ def create_reservation(body: ReservationIn, actor: Actor = Depends(require(Perm.
                  summary=f"Reserva de {r.grams} g en {db.get(Spool, body.spool_id).code}",
                  data={"reservation_id": str(r.id)})
     db.commit()
+    _reservation_event(r, "creada")
     return r
+
+
+def _reservation_event(r: MaterialReservation, action: str) -> None:
+    events.publish("inventario.reserva", {"reservation_id": str(r.id), "spool_id": str(r.spool_id),
+                                          "grams": str(r.grams), "action": action, "status": r.status.value,
+                                          "reference_type": r.reference_type, "reference_id": r.reference_id})
 
 
 @router.post("/reservations/{reservation_id}/release", response_model=ReservationOut)
@@ -270,12 +298,16 @@ def release_reservation(reservation_id: uuid.UUID, actor: Actor = Depends(requir
     audit.record(db, actor=actor, action="inventory.release", entity_type="spool", entity_id=r.spool_id,
                  summary=f"Reserva de {r.grams} g liberada", data={"reservation_id": str(r.id)})
     db.commit()
+    _reservation_event(r, "liberada")
     return r
 
 
 @router.post("/reservations/{reservation_id}/consume", response_model=MovementOut, status_code=201)
 def consume_reservation(reservation_id: uuid.UUID, body: ConsumeIn,
                         actor: Actor = Depends(require(Perm.INVENTORY_MANAGE)), db: Session = Depends(get_db)):
+    res = db.get(MaterialReservation, reservation_id)
+    spool = _get_spool(db, res.spool_id) if res else None
+    was_low = _is_low(db, spool) if spool else False
     try:
         mv = inv.consume_reservation(db, reservation_id=reservation_id, actual_grams=body.actual_grams,
                                      actor_id=actor.user.id, reason=body.reason or "Consumo conciliado")
@@ -286,4 +318,7 @@ def consume_reservation(reservation_id: uuid.UUID, body: ConsumeIn,
                  summary=f"Consumo conciliado de {-mv.quantity_g} g",
                  data={"reservation_id": str(reservation_id), "movement_id": mv.id})
     db.commit()
+    r = db.get(MaterialReservation, reservation_id)
+    _reservation_event(r, "consumida")
+    _after_movement(db, _get_spool(db, mv.spool_id), mv, was_low)
     return mv

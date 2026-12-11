@@ -22,7 +22,6 @@ const UPCOMING: [string, number][] = [
   ["Solicitudes", 2],
   ["Proyectos", 2],
   ["Costos", 2],
-  ["Integraciones", 3],
   ["Impresora láser", 5],
   ["Mantenimiento", 5],
   ["Informes", 5],
@@ -68,7 +67,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             <p className="text-xs text-plum-400 md:mt-1">Impresión 3D · SIRYNIX</p>
           </div>
           <nav aria-label="Secciones" className="flex gap-1 overflow-x-auto px-3 pb-3 md:block md:space-y-0.5">
-            {LIVE.map((l) => {
+            {[...LIVE, ...(can(session, "integrations:manage") ? [{ href: "/integraciones", label: "Integraciones" }] : [])].map((l) => {
               const active = l.href === "/" ? path === "/" : path.startsWith(l.href);
               return (
                 <Link

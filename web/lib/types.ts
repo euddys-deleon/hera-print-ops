@@ -121,3 +121,56 @@ export interface Dashboard {
   activity: { id: number; at: string; action: string; summary: string }[];
   recent_movements: { id: number; spool_code: string; kind: string; quantity_g: string; reason: string | null; created_at: string }[];
 }
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface McpTool {
+  name: string;
+  title: string | null;
+  description: string;
+  input_schema?: { properties?: Record<string, unknown> } | null;
+}
+
+export interface Integration {
+  id: string;
+  name: string;
+  kind: "http_api" | "mcp_server" | "webhook";
+  base_url: string;
+  auth_type: "none" | "bearer" | "header";
+  auth_header_name: string | null;
+  has_secret: boolean;
+  events: string[];
+  enabled: boolean;
+  last_test_at: string | null;
+  last_test_ok: boolean | null;
+  last_test_detail: string | null;
+  tools_cache: McpTool[] | null;
+  created_at: string;
+}
+
+export interface IntegrationCatalog {
+  scopes: { scope: string; label: string; allowed_for_you: boolean }[];
+  events: { event: string; label: string }[];
+  mcp: { endpoint: string; transport: string; auth: string; tools: { name: string; title: string | null; description: string; read_only: boolean }[] };
+  rest: { base: string; auth: string };
+  outbound_allow_private: boolean;
+}
+
+export interface Delivery {
+  id: number;
+  action: string;
+  ok: boolean;
+  status_code: number | null;
+  duration_ms: number | null;
+  error: string | null;
+  created_at: string;
+}

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import PrinterFigure from "@/components/PrinterFigure";
+import MachineVisual from "@/components/MachineVisual";
 import { can, useSession } from "@/components/Shell";
 import { api } from "@/lib/api";
 import { grams, kg, rd, stateOf, when } from "@/lib/format";
@@ -53,7 +53,7 @@ export default function Panel() {
                 const pr = p.last_snapshot?.progress;
                 return (
                   <li key={p.id} className="border-t border-plum-700 pt-3">
-                    <PrinterFigure printer={p} />
+                    <MachineVisual printer={p} />
                     <p className="mt-2 font-semibold">{p.name}</p>
                     <p className={`text-sm ${st.tone.split(" ")[0]}`}>
                       {st.label}
