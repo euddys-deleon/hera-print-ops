@@ -1,0 +1,333 @@
+from __future__ import annotations
+
+import ipaddress
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from .models import (
+    Capability,
+    CapabilityState,
+    ConnectionStatus,
+    ConnectorType,
+    MovementKind,
+    OperationalStatus,
+    PrinterKind,
+    ReservationStatus,
+    Role,
+    SpoolStatus,
+)
+
+Name = Annotated[str, Field(min_length=1, max_length=80)]
+HexColor = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+
+
+class ORM(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ---------------------------------------------------------------- auth
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=256)
+
+
+class UserOut(ORM):
+    id: uuid.UUID
+    email: str
+    full_name: str
+    role: Role
+    department: str | None
+    is_active: bool
+
+
+class SessionOut(BaseModel):
+    user: UserOut
+    csrf_token: str
+    expires_at: datetime
+    permissions: list[str]
+    access_token: str | None = None  # solo para clientes que piden token Bearer
+
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    full_name: Annotated[str, Field(min_length=2, max_length=120)]
+    password: Annotated[str, Field(min_length=12, max_length=256)]
+    role: Role
+    department: str | None = Field(default=None, max_length=120)
+
+
+# ---------------------------------------------------------------- impresoras
+
+def _validate_ip(v: str | None) -> str | None:
+    if v is None or v == "":
+        return None
+    ip = ipaddress.ip_address(v)
+    # Las impresoras solo se registran en redes privadas: nunca se exponen a Internet.
+    if not (ip.is_private or ip.is_loopback or ip.is_link_local):
+        raise ValueError("La IP de la impresora debe ser de una red privada (LAN)")
+    return str(ip)
+
+
+class PrinterCredentials(BaseModel):
+    serial_number: Annotated[str, Field(min_length=3, max_length=80)]
+    check_code: Annotated[str, Field(min_length=4, max_length=64)]
+
+
+class PrinterBase(BaseModel):
+    name: Name
+    manufacturer: Name
+    model: Name
+    serial_number: str | None = Field(default=None, max_length=80)
+    asset_tag: str | None = Field(default=None, max_length=40)
+    kind: PrinterKind
+    connector: ConnectorType
+    ip_address: str | None = None
+    port: int | None = Field(default=None, ge=1, le=65535)
+    protocol: str | None = Field(default=None, max_length=32)
+    build_x_mm: Decimal | None = Field(default=None, gt=0, le=10000)
+    build_y_mm: Decimal | None = Field(default=None, gt=0, le=10000)
+    build_z_mm: Decimal | None = Field(default=None, gt=0, le=10000)
+    color_channels: int = Field(default=1, ge=1, le=16)
+    has_camera: bool = False
+    technologies: list[Annotated[str, Field(max_length=40)]] = Field(default_factory=list, max_length=20)
+    compatible_materials: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=40)
+    specs: dict = Field(default_factory=dict)
+    commissioned_on: date | None = None
+    notes: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("ip_address")
+    @classmethod
+    def _check_ip(cls, v: str | None) -> str | None:
+        return _validate_ip(v)
+
+
+class PrinterCreate(PrinterBase):
+    credentials: PrinterCredentials | None = None
+
+
+class PrinterUpdate(BaseModel):
+    name: Name | None = None
+    manufacturer: Name | None = None
+    model: Name | None = None
+    serial_number: str | None = Field(default=None, max_length=80)
+    asset_tag: str | None = Field(default=None, max_length=40)
+    ip_address: str | None = None
+    port: int | None = Field(default=None, ge=1, le=65535)
+    protocol: str | None = Field(default=None, max_length=32)
+    build_x_mm: Decimal | None = Field(default=None, gt=0, le=10000)
+    build_y_mm: Decimal | None = Field(default=None, gt=0, le=10000)
+    build_z_mm: Decimal | None = Field(default=None, gt=0, le=10000)
+    color_channels: int | None = Field(default=None, ge=1, le=16)
+    has_camera: bool | None = None
+    technologies: list[str] | None = None
+    compatible_materials: list[str] | None = None
+    specs: dict | None = None
+    commissioned_on: date | None = None
+    notes: str | None = Field(default=None, max_length=4000)
+    operational_status: OperationalStatus | None = None
+    credentials: PrinterCredentials | None = None
+
+    @field_validator("ip_address")
+    @classmethod
+    def _check_ip(cls, v: str | None) -> str | None:
+        return _validate_ip(v)
+
+
+class CapabilityOut(ORM):
+    capability: Capability
+    state: CapabilityState
+    checked_at: datetime | None
+    evidence: str | None
+
+
+class ChannelOut(ORM):
+    index: int
+    spool_id: uuid.UUID | None
+
+
+class PrinterOut(ORM):
+    id: uuid.UUID
+    name: str
+    manufacturer: str
+    model: str
+    serial_number: str | None
+    asset_tag: str | None
+    kind: PrinterKind
+    connector: ConnectorType
+    ip_address: str | None
+    port: int | None
+    protocol: str | None
+    build_x_mm: Decimal | None
+    build_y_mm: Decimal | None
+    build_z_mm: Decimal | None
+    color_channels: int
+    has_camera: bool
+    technologies: list[str]
+    compatible_materials: list[str]
+    specs: dict
+    commissioned_on: date | None
+    notes: str | None
+    operational_status: OperationalStatus
+    connection_status: ConnectionStatus
+    last_checked_at: datetime | None
+    last_seen_at: datetime | None
+    last_snapshot: dict | None
+    firmware_version: str | None
+    has_credentials: bool
+    display_state: str
+    capabilities: list[CapabilityOut]
+    channels: list[ChannelOut]
+    created_at: datetime
+
+
+class ConnectionTestOut(BaseModel):
+    ok: bool
+    connection_status: ConnectionStatus
+    message: str
+    snapshot: dict | None = None
+
+
+class ChannelAssign(BaseModel):
+    spool_id: uuid.UUID | None
+
+
+# ---------------------------------------------------------------- materiales e inventario
+
+class MaterialTypeIn(BaseModel):
+    code: Annotated[str, Field(min_length=2, max_length=24, pattern=r"^[A-Za-z0-9+\-_. ]+$")]
+    name: Annotated[str, Field(min_length=2, max_length=80)]
+    density_g_cm3: Decimal | None = Field(default=None, gt=0, le=30)
+    min_stock_g: Decimal | None = Field(default=None, ge=0)
+
+
+class MaterialTypeOut(ORM):
+    id: int
+    code: str
+    name: str
+    density_g_cm3: Decimal | None
+    min_stock_g: Decimal | None
+    is_active: bool
+
+
+class SpoolCreate(BaseModel):
+    brand: Annotated[str, Field(min_length=1, max_length=80)]
+    material_type_id: int
+    color_name: Annotated[str, Field(min_length=1, max_length=60)]
+    color_hex: HexColor | None = None
+    initial_net_weight_g: Decimal = Field(gt=0, le=50000)
+    empty_spool_weight_g: Decimal | None = Field(default=None, ge=0, le=5000)
+    purchase_price: Decimal = Field(ge=0, le=10_000_000)
+    purchased_on: date | None = None
+    supplier: str | None = Field(default=None, max_length=120)
+    location: str | None = Field(default=None, max_length=80)
+    low_stock_threshold_g: Decimal | None = Field(default=None, ge=0)
+    compatible_printer_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class SpoolUpdate(BaseModel):
+    """Campos descriptivos. El peso y el precio no se editan: se corrigen con movimientos."""
+
+    brand: str | None = Field(default=None, min_length=1, max_length=80)
+    color_name: str | None = Field(default=None, min_length=1, max_length=60)
+    color_hex: HexColor | None = None
+    empty_spool_weight_g: Decimal | None = Field(default=None, ge=0, le=5000)
+    supplier: str | None = Field(default=None, max_length=120)
+    location: str | None = Field(default=None, max_length=80)
+    low_stock_threshold_g: Decimal | None = Field(default=None, ge=0)
+    compatible_printer_ids: list[uuid.UUID] | None = None
+    notes: str | None = Field(default=None, max_length=4000)
+    status: SpoolStatus | None = None
+
+
+class SpoolOut(BaseModel):
+    id: uuid.UUID
+    code: str
+    brand: str
+    material_type: MaterialTypeOut
+    color_name: str
+    color_hex: str | None
+    initial_net_weight_g: Decimal
+    empty_spool_weight_g: Decimal | None
+    purchase_price: Decimal
+    currency: str
+    cost_per_g: Decimal
+    purchased_on: date | None
+    supplier: str | None
+    location: str | None
+    status: SpoolStatus
+    compatible_printer_ids: list[uuid.UUID]
+    notes: str | None
+    remaining_g: Decimal
+    reserved_g: Decimal
+    available_g: Decimal
+    remaining_value: Decimal
+    low_stock_threshold_g: Decimal
+    is_low: bool
+    created_at: datetime
+
+
+class MovementIn(BaseModel):
+    kind: MovementKind
+    grams: Decimal = Field(description="Positivo; en ajustes lleva signo")
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class WeighIn(BaseModel):
+    """Ajuste por pesaje: peso bruto en báscula menos peso de la bobina vacía."""
+
+    gross_weight_g: Decimal = Field(gt=0, le=60000)
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class MovementOut(ORM):
+    id: int
+    spool_id: uuid.UUID
+    kind: MovementKind
+    quantity_g: Decimal
+    unit_cost: Decimal
+    reason: str | None
+    reference_type: str | None
+    reference_id: str | None
+    created_by: uuid.UUID | None
+    created_at: datetime
+
+
+class ReservationIn(BaseModel):
+    spool_id: uuid.UUID
+    grams: Decimal = Field(gt=0, le=50000)
+    reference_type: str | None = Field(default=None, max_length=32)
+    reference_id: str | None = Field(default=None, max_length=64)
+    note: str | None = Field(default=None, max_length=300)
+
+
+class ReservationOut(ORM):
+    id: uuid.UUID
+    spool_id: uuid.UUID
+    grams: Decimal
+    status: ReservationStatus
+    reference_type: str | None
+    reference_id: str | None
+    note: str | None
+    created_at: datetime
+    closed_at: datetime | None
+
+
+class ConsumeIn(BaseModel):
+    actual_grams: Decimal = Field(gt=0, le=50000)
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class AuditOut(ORM):
+    id: int
+    at: datetime
+    user_id: uuid.UUID | None
+    action: str
+    entity_type: str
+    entity_id: str | None
+    summary: str
