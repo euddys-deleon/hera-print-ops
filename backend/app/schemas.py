@@ -45,6 +45,25 @@ class UserOut(ORM):
     role: Role
     department: str | None
     is_active: bool
+    created_at: datetime | None = None
+    last_login_at: datetime | None = None
+    active_sessions: int | None = None
+
+
+class UserUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    role: Role | None = None
+    department: str | None = Field(default=None, max_length=120)
+    is_active: bool | None = None
+
+
+class PasswordReset(BaseModel):
+    new_password: str = Field(min_length=12, max_length=256)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=12, max_length=256)
 
 
 class SessionOut(BaseModel):

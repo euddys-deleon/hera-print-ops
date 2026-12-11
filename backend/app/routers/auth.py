@@ -1,17 +1,18 @@
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
 from ..deps import Actor, get_human_actor, require
-from ..models import User, UserSession
-from ..schemas import LoginIn, SessionOut, UserCreate, UserOut
+from ..models import AuditLog, Role, User, UserSession
+from ..schemas import LoginIn, PasswordChange, PasswordReset, SessionOut, UserCreate, UserOut, UserUpdate
 from ..security import (
     ROLE_PERMISSIONS,
     LoginRateLimiter,
@@ -30,6 +31,31 @@ users_router = APIRouter(prefix="/api/users", tags=["users"])
 _settings = get_settings()
 limiter = LoginRateLimiter(_settings.login_max_attempts, _settings.login_window_seconds)
 
+ROLE_LABEL = {Role.admin: "Administración", Role.production_manager: "Responsable de producción",
+              Role.operator: "Operación", Role.requester: "Solicitante", Role.viewer: "Solo lectura"}
+
+
+def _db_blocked(db: Session, key: str) -> bool:
+    """Límite de intentos persistido en la auditoría: funciona aunque haya varias
+    instancias (p. ej. funciones sin servidor), a diferencia del límite en memoria."""
+    s = get_settings()
+    since = datetime.now(UTC) - timedelta(seconds=s.login_window_seconds)
+    last_ok = db.scalar(select(func.max(AuditLog.at)).where(
+        AuditLog.action == "auth.login", AuditLog.data["key"].as_string() == key))
+    if last_ok and last_ok > since:
+        since = last_ok
+    fails = db.scalar(select(func.count()).select_from(AuditLog).where(
+        AuditLog.action == "auth.login_failed", AuditLog.at > since,
+        AuditLog.data["key"].as_string() == key))
+    return fails >= s.login_max_attempts
+
+
+def _revoke_sessions(db: Session, user_id, keep=None) -> int:
+    stmt = update(UserSession).where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
+    if keep is not None:
+        stmt = stmt.where(UserSession.id != keep)
+    return db.execute(stmt.values(revoked_at=datetime.now(UTC))).rowcount or 0
+
 
 def _session_out(user: User, sess: UserSession, token: str | None = None) -> SessionOut:
     return SessionOut(
@@ -44,13 +70,17 @@ def login(body: LoginIn, request: Request, response: Response, bearer: bool = Fa
     settings = get_settings()
     ip = request.client.host if request.client else "?"
     key = f"{ip}|{body.email.lower()}"
-    if limiter.blocked(key):
+    if limiter.blocked(key) or _db_blocked(db, key):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Demasiados intentos. Espere unos minutos.")
     user = db.scalar(select(User).where(User.email == body.email.lower()))
     if user is None:
         burn_password_check(body.password)
     if user is None or not user.is_active or not verify_password(user.password_hash, body.password):
         limiter.fail(key)
+        audit.record(db, actor=None, action="auth.login_failed", entity_type="user",
+                     entity_id=user.id if user else None,
+                     summary="Intento de inicio de sesión fallido", data={"key": key})
+        db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Credenciales incorrectas")
     limiter.reset(key)
 
@@ -61,7 +91,8 @@ def login(body: LoginIn, request: Request, response: Response, bearer: bool = Fa
     db.flush()
     sess.user = user
     audit.record(db, actor=Actor(user=user, session=sess, ip=ip), action="auth.login",
-                 entity_type="user", entity_id=user.id, summary=f"Inicio de sesión de {user.email}")
+                 entity_type="user", entity_id=user.id, summary=f"Inicio de sesión de {user.email}",
+                 data={"key": key})
     db.commit()
 
     max_age = settings.session_hours * 3600
@@ -89,13 +120,105 @@ def me(actor: Actor = Depends(get_human_actor)):
     return _session_out(actor.user, actor.session)
 
 
+@router.post("/password", status_code=204)
+def change_own_password(body: PasswordChange, actor: Actor = Depends(get_human_actor),
+                        db: Session = Depends(get_db)):
+    user = db.get(User, actor.user.id)
+    if not verify_password(user.password_hash, body.current_password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "La contraseña actual no es correcta")
+    user.password_hash = hash_password(body.new_password)
+    closed = _revoke_sessions(db, user.id, keep=actor.session.id)
+    audit.record(db, actor=actor, action="user.password_change", entity_type="user", entity_id=user.id,
+                 summary=f"{user.email} cambió su contraseña ({closed} sesiones cerradas)")
+    db.commit()
+
+
+MANAGE_USERS = require(Perm.USERS_MANAGE, human_only=True)
+
+
+def _get_user(db: Session, user_id) -> User:
+    u = db.get(User, user_id)
+    if u is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Usuario no encontrado")
+    return u
+
+
+def _active_admins(db: Session) -> int:
+    return db.scalar(select(func.count()).select_from(User).where(User.role == Role.admin, User.is_active.is_(True)))
+
+
 @users_router.get("", response_model=list[UserOut])
-def list_users(actor: Actor = Depends(require(Perm.USERS_MANAGE)), db: Session = Depends(get_db)):
-    return db.scalars(select(User).order_by(User.full_name)).all()
+def list_users(actor: Actor = Depends(MANAGE_USERS), db: Session = Depends(get_db)):
+    users = db.scalars(select(User).order_by(User.is_active.desc(), User.full_name)).all()
+    last = dict(db.execute(select(UserSession.user_id, func.max(UserSession.created_at))
+                           .group_by(UserSession.user_id)).all())
+    now = datetime.now(UTC)
+    active = dict(db.execute(select(UserSession.user_id, func.count()).where(
+        UserSession.revoked_at.is_(None), UserSession.expires_at > now).group_by(UserSession.user_id)).all())
+    out = []
+    for u in users:
+        o = UserOut.model_validate(u)
+        o.last_login_at, o.active_sessions = last.get(u.id), active.get(u.id, 0)
+        out.append(o)
+    return out
+
+
+@users_router.patch("/{user_id}", response_model=UserOut)
+def update_user(user_id: uuid.UUID, body: UserUpdate, actor: Actor = Depends(MANAGE_USERS),
+                db: Session = Depends(get_db)):
+    u = _get_user(db, user_id)
+    ch = body.model_dump(exclude_unset=True)
+    if u.id == actor.user.id and (("role" in ch and ch["role"] != u.role) or ch.get("is_active") is False):
+        raise HTTPException(status.HTTP_409_CONFLICT, "No puede cambiar su propio rol ni desactivarse")
+    losing_admin = u.role == Role.admin and u.is_active and (
+        ("role" in ch and ch["role"] != Role.admin) or ch.get("is_active") is False)
+    if losing_admin and _active_admins(db) <= 1:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Debe quedar al menos un administrador activo")
+    before = {"role": u.role.value, "is_active": u.is_active}
+    for k, v in ch.items():
+        setattr(u, k, v)
+    closed = 0
+    if ch.get("is_active") is False or ("role" in ch and ch["role"] != Role(before["role"])):
+        closed = _revoke_sessions(db, u.id)  # el nuevo rol aplica desde el próximo acceso
+    parts = []
+    if "role" in ch and ch["role"].value != before["role"]:
+        parts.append(f"rol {ROLE_LABEL[Role(before['role'])]} → {ROLE_LABEL[ch['role']]}")
+    if "is_active" in ch and ch["is_active"] != before["is_active"]:
+        parts.append("activado" if ch["is_active"] else "desactivado")
+    if {"full_name", "department"} & ch.keys():
+        parts.append("datos actualizados")
+    audit.record(db, actor=actor, action="user.update", entity_type="user", entity_id=u.id,
+                 summary=f"Usuario {u.email}: {', '.join(parts) or 'sin cambios'}"
+                 + (f" ({closed} sesiones cerradas)" if closed else ""),
+                 data={"before": before, "fields": sorted(ch)})
+    db.commit()
+    return UserOut.model_validate(u)
+
+
+@users_router.post("/{user_id}/reset-password", status_code=204)
+def reset_password(user_id: uuid.UUID, body: PasswordReset, actor: Actor = Depends(MANAGE_USERS),
+                   db: Session = Depends(get_db)):
+    u = _get_user(db, user_id)
+    u.password_hash = hash_password(body.new_password)
+    closed = _revoke_sessions(db, u.id)
+    audit.record(db, actor=actor, action="user.password_reset", entity_type="user", entity_id=u.id,
+                 summary=f"Contraseña de {u.email} restablecida ({closed} sesiones cerradas)")
+    db.commit()
+
+
+@users_router.post("/{user_id}/revoke-sessions")
+def revoke_sessions(user_id: uuid.UUID, actor: Actor = Depends(MANAGE_USERS), db: Session = Depends(get_db)):
+    u = _get_user(db, user_id)
+    keep = actor.session.id if u.id == actor.user.id else None
+    closed = _revoke_sessions(db, u.id, keep=keep)
+    audit.record(db, actor=actor, action="user.revoke_sessions", entity_type="user", entity_id=u.id,
+                 summary=f"Sesiones de {u.email} cerradas: {closed}")
+    db.commit()
+    return {"closed": closed}
 
 
 @users_router.post("", response_model=UserOut, status_code=201)
-def create_user(body: UserCreate, actor: Actor = Depends(require(Perm.USERS_MANAGE)),
+def create_user(body: UserCreate, actor: Actor = Depends(MANAGE_USERS),
                 db: Session = Depends(get_db)):
     user = User(email=body.email.lower(), full_name=body.full_name, password_hash=hash_password(body.password),
                 role=body.role, department=body.department)

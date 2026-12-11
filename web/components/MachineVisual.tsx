@@ -31,12 +31,12 @@ const PHOTOS: { match: RegExp; photo: Photo }[] = [
   },
   {
     match: /creator\s*5/i,
-    photo: { src: "/equipos/creator-5-pro.png", w: 287, h: 395, kind: "fdm",
+    photo: { src: "/equipos/creator-5-pro.png", w: 284, h: 391, kind: "fdm",
       area: { x: 29, y: 174, w: 187, h: 190 }, bedY: 350, partW: 54 },
   },
   {
     match: /alpha\s*mk\s*2|algolaser/i,
-    photo: { src: "/equipos/alpha-mk2.png", w: 439, h: 203, kind: "laser",
+    photo: { src: "/equipos/alpha-mk2.png", w: 435, h: 201, kind: "laser",
       area: { x: 150, y: 78, w: 236, h: 63 } },
   },
 ];

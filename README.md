@@ -93,6 +93,14 @@ cd web && npx tsc --noEmit && npm run lint && npm run build
 | `HERA_OUTBOUND_ALLOW_PRIVATE` | `true` permite conexiones salientes a la red local (por defecto solo HTTPS a Internet) |
 | `HERA_API_URL` (web) | URL interna de la API para el reenvío de `/api` y `/mcp` |
 
+## Usuarios
+
+Pantalla **Usuarios** (solo administración): alta, edición de nombre, rol y departamento, desactivación y reactivación, restablecer contraseña y cerrar sesiones. Un cambio de rol, una desactivación o un restablecimiento cierran las sesiones abiertas de esa persona. No se puede cambiar el propio rol ni desactivarse, y siempre queda al menos un administrador activo. Cada persona puede cambiar su contraseña desde **Mi contraseña**. El límite de intentos de acceso se guarda en la base de datos, así funciona igual con varias instancias.
+
+## Despliegue de la web en Vercel
+
+Solo como vista previa de la interfaz: el entorno completo (API, base de datos y puente con las impresoras) se instala en el servidor propio de SIRYNIX. En Vercel el proyecto usa `web/` como raíz; sin `HERA_API_URL` la web muestra que la API no está disponible.
+
 ## Roles
 
 | Rol | Puede |

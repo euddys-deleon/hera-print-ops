@@ -44,7 +44,11 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const detail = body?.detail;
-    throw new ApiError(res.status, messageOf(detail, `Error ${res.status}`), detail);
+    // 5xx sin cuerpo JSON de HERA: el servicio de la API no responde (p. ej. despliegue solo web).
+    const fallback = res.status >= 500 && !body
+      ? "El servidor de HERA no está disponible. Este despliegue no tiene la API conectada."
+      : `Error ${res.status}`;
+    throw new ApiError(res.status, messageOf(detail, fallback), detail);
   }
   return body as T;
 }

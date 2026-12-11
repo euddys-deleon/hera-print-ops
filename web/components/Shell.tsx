@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { Session } from "@/lib/types";
+import { Button, Field, inputCls, Modal, Notice } from "@/components/ui";
 
 const SessionCtx = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionCtx);
@@ -30,6 +31,7 @@ const UPCOMING: [string, number][] = [
 export default function Shell({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [failed, setFailed] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
   const router = useRouter();
   const path = usePathname();
 
@@ -67,7 +69,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             <p className="text-xs text-plum-400 md:mt-1">Impresión 3D · SIRYNIX</p>
           </div>
           <nav aria-label="Secciones" className="flex gap-1 overflow-x-auto px-3 pb-3 md:block md:space-y-0.5">
-            {[...LIVE, ...(can(session, "integrations:manage") ? [{ href: "/integraciones", label: "Integraciones" }] : [])].map((l) => {
+            {[...LIVE,
+              ...(can(session, "integrations:manage") ? [{ href: "/integraciones", label: "Integraciones" }] : []),
+              ...(can(session, "users:manage") ? [{ href: "/usuarios", label: "Usuarios" }] : []),
+            ].map((l) => {
               const active = l.href === "/" ? path === "/" : path.startsWith(l.href);
               return (
                 <Link
@@ -96,13 +101,53 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </div>
           <div className="hidden border-t border-plum-800 px-6 py-4 md:absolute md:inset-x-0 md:bottom-0 md:block">
             <p className="truncate text-sm">{session.user.full_name}</p>
-            <button onClick={logout} className="mt-1 text-sm text-plum-400 underline-offset-4 hover:text-pla hover:underline">
-              Cerrar sesión
-            </button>
+            <div className="mt-1 flex gap-4">
+              <button onClick={() => setPwOpen(true)} className="text-sm text-plum-400 underline-offset-4 hover:text-pla hover:underline">
+                Mi contraseña
+              </button>
+              <button onClick={logout} className="text-sm text-plum-400 underline-offset-4 hover:text-pla hover:underline">
+                Cerrar sesión
+              </button>
+            </div>
           </div>
         </aside>
         <main className="min-w-0 px-5 py-6 md:px-10 md:py-9">{children}</main>
       </div>
+      <Modal open={pwOpen} onClose={() => setPwOpen(false)} title="Cambiar mi contraseña">
+        <OwnPassword onDone={() => setPwOpen(false)} />
+      </Modal>
     </SessionCtx.Provider>
+  );
+}
+
+function OwnPassword({ onDone }: { onDone: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const next = String(f.get("next") ?? "");
+    if (next !== String(f.get("repeat") ?? "")) { setError("Las contraseñas nuevas no coinciden"); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/auth/password", { json: { current_password: f.get("current"), new_password: next } });
+      setOk(true);
+      setTimeout(onDone, 1200);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo cambiar");
+    }
+    setBusy(false);
+  }
+  return (
+    <form onSubmit={submit} className="grid gap-4">
+      <Field label="Contraseña actual"><input name="current" type="password" required autoComplete="current-password" className={inputCls} /></Field>
+      <Field label="Nueva contraseña" hint="Mínimo 12 caracteres. Se cerrarán sus otras sesiones."><input name="next" type="password" required minLength={12} autoComplete="new-password" className={inputCls} /></Field>
+      <Field label="Repetir nueva contraseña"><input name="repeat" type="password" required minLength={12} autoComplete="new-password" className={inputCls} /></Field>
+      {error && <Notice kind="error">{error}</Notice>}
+      {ok && <Notice kind="ok">Contraseña cambiada</Notice>}
+      <div><Button variant="primary" disabled={busy}>{busy ? "Guardando…" : "Cambiar contraseña"}</Button></div>
+    </form>
   );
 }

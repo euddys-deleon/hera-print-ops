@@ -174,3 +174,15 @@ export interface Delivery {
   error: string | null;
   created_at: string;
 }
+
+export interface ManagedUser {
+  id: string;
+  email: string;
+  full_name: string;
+  role: Role;
+  department: string | null;
+  is_active: boolean;
+  created_at: string | null;
+  last_login_at: string | null;
+  active_sessions: number | null;
+}
