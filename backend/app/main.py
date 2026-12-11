@@ -1,9 +1,13 @@
 import contextlib
+import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from .config import get_settings
+from .db import SessionLocal
 from .mcp_server import build_mcp
 from .routers import auth, dashboard, integrations, inventory, printers
 
@@ -42,6 +46,17 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"status": "ok"}
+
+    @app.get("/api/health/db")
+    def health_db():
+        # Comprueba solo que la base responde; no devuelve datos ni detalles del error.
+        try:
+            with SessionLocal() as db:
+                db.execute(text("select 1"))
+        except Exception:  # noqa: BLE001
+            logging.getLogger("hera").exception("Base de datos no disponible")
+            return JSONResponse({"status": "error", "db": "no disponible"}, status_code=503)
+        return {"status": "ok", "db": "ok"}
 
     for r in (auth.router, auth.users_router, printers.router, inventory.router, dashboard.router,
               integrations.router):

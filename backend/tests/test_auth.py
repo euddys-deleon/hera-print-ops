@@ -168,3 +168,8 @@ def test_entrar_con_nombre_de_usuario(client, make_user):
     client.cookies.clear()
     r = client.post("/api/auth/login", json={"email": "ana.perez", "password": PASSWORD})
     assert r.status_code == 401
+
+
+def test_salud_de_la_base(client):
+    r = client.get("/api/health/db")
+    assert r.status_code == 200 and r.json()["db"] == "ok"
