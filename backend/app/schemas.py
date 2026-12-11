@@ -34,7 +34,8 @@ class ORM(BaseModel):
 # ---------------------------------------------------------------- auth
 
 class LoginIn(BaseModel):
-    email: EmailStr
+    # Correo completo o nombre de usuario (la parte antes de la @ del correo).
+    email: str = Field(min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=256)
 
 

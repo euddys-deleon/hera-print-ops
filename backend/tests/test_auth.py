@@ -156,3 +156,15 @@ def test_limite_de_intentos_persistente(client, make_user):
     limiter._hits.clear()  # simula otra instancia sin memoria compartida
     r = client.post("/api/auth/login", json={"email": u.email, "password": PASSWORD})
     assert r.status_code == 429
+
+
+def test_entrar_con_nombre_de_usuario(client, make_user):
+    u = make_user(Role.admin, email="ana.perez@pruebas.sirynix.com")
+    r = client.post("/api/auth/login", json={"email": "Ana.Perez", "password": PASSWORD})
+    assert r.status_code == 200
+    assert r.json()["user"]["email"] == u.email
+    # Si la parte local se repite en dos dominios, el usuario corto no basta: hay que usar el correo.
+    make_user(Role.operator, email="ana.perez@otro.example.com")
+    client.cookies.clear()
+    r = client.post("/api/auth/login", json={"email": "ana.perez", "password": PASSWORD})
+    assert r.status_code == 401

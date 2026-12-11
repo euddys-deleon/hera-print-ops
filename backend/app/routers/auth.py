@@ -64,15 +64,24 @@ def _session_out(user: User, sess: UserSession, token: str | None = None) -> Ses
     )
 
 
+def _find_login_user(db: Session, ident: str) -> User | None:
+    """Correo completo, o usuario = parte local del correo cuando no hay ambigüedad."""
+    if "@" in ident:
+        return db.scalar(select(User).where(User.email == ident))
+    matches = db.scalars(select(User).where(func.split_part(User.email, "@", 1) == ident).limit(2)).all()
+    return matches[0] if len(matches) == 1 else None
+
+
 @router.post("/login", response_model=SessionOut)
 def login(body: LoginIn, request: Request, response: Response, bearer: bool = False,
           db: Session = Depends(get_db)):
     settings = get_settings()
     ip = request.client.host if request.client else "?"
-    key = f"{ip}|{body.email.lower()}"
+    ident = body.email.strip().lower()
+    key = f"{ip}|{ident}"
     if limiter.blocked(key) or _db_blocked(db, key):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Demasiados intentos. Espere unos minutos.")
-    user = db.scalar(select(User).where(User.email == body.email.lower()))
+    user = _find_login_user(db, ident)
     if user is None:
         burn_password_check(body.password)
     if user is None or not user.is_active or not verify_password(user.password_hash, body.password):

@@ -179,7 +179,8 @@ def build_mcp() -> MCPServer:
         streamable_http_path="/mcp", stateless_http=True, json_response=True,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
-            allowed_hosts=sorted({host, "localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "testserver"}),
+            allowed_hosts=sorted({host, "localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "testserver",
+                                  *settings.extra_allowed_hosts}),
             allowed_origins=[public],
         ),
         host=urlsplit(public).hostname or "127.0.0.1",

@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     # URL pública con la que los clientes llegan a HERA (p. ej. https://hera.taller.local).
     # Se usa para anunciar el endpoint MCP y validar la cabecera Host contra DNS rebinding.
     public_url: str = "http://localhost:8000"
+    # Hosts adicionales aceptados por /mcp (p. ej. el dominio interno de la API detrás de un proxy).
+    extra_allowed_hosts: list[str] = []
+
+    # Pooler de conexiones externo (PgBouncer/Supavisor en modo transacción): sin pool local
+    # y sin sentencias preparadas. Útil en funciones serverless.
+    database_pooled: bool = False
 
     # Conexiones salientes (API / MCP / webhooks). Por defecto solo HTTPS hacia Internet.
     # Activar para permitir herramientas de la red local (p. ej. n8n en 192.168.x.x).

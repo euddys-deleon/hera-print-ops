@@ -38,8 +38,8 @@ export default function Login() {
         <form onSubmit={submit} className="w-full max-w-sm space-y-5">
           <h1 className="h-cond text-3xl">Acceso</h1>
           <label className="block">
-            <span className="text-sm text-pla-dim">Correo</span>
-            <input name="email" type="email" required autoComplete="username"
+            <span className="text-sm text-pla-dim">Correo o usuario</span>
+            <input name="email" type="text" required autoComplete="username" autoCapitalize="none" spellCheck={false}
               className="mt-1 w-full rounded-[4px] border border-plum-700 bg-plum-850 px-3 py-2.5" />
           </label>
           <label className="block">
