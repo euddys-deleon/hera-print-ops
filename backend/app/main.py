@@ -53,8 +53,10 @@ def create_app() -> FastAPI:
         try:
             with SessionLocal() as db:
                 db.execute(text("select 1"))
-        except Exception:  # noqa: BLE001
-            logging.getLogger("hera").exception("Base de datos no disponible")
+        except Exception as exc:  # noqa: BLE001
+            # Una línea con el tipo y el mensaje del controlador (nunca incluye la contraseña).
+            msg = " ".join(str(exc).split())[:400]
+            logging.getLogger("hera").error("Base de datos no disponible: %s: %s", type(exc).__name__, msg)
             return JSONResponse({"status": "error", "db": "no disponible"}, status_code=503)
         return {"status": "ok", "db": "ok"}
 
