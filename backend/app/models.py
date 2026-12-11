@@ -1,0 +1,356 @@
+"""Modelo de datos de HERA (Fase 1).
+
+Reglas que el esquema hace cumplir:
+- El peso restante de una bobina no es una columna editable: es la suma de sus
+  movimientos en `inventory_movements` (libro mayor de inventario).
+- Las reservas viven en `material_reservations`; disponible = restante - reservas activas.
+- Cada capacidad remota de una impresora tiene un estado (declarada, verificada, fallida,
+  no soportada). La interfaz solo habilita acciones verificadas.
+"""
+
+from __future__ import annotations
+
+import enum
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+JsonType = JSON().with_variant(JSONB(), "postgresql")
+
+
+def _enum(e: type[enum.Enum], name: str) -> Enum:
+    return Enum(e, name=name, native_enum=False, validate_strings=True, length=32,
+                values_callable=lambda x: [m.value for m in x])
+
+
+class Role(str, enum.Enum):
+    admin = "admin"
+    production_manager = "production_manager"
+    operator = "operator"
+    requester = "requester"
+    viewer = "viewer"
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(120))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[Role] = mapped_column(_enum(Role, "role"))
+    department: Mapped[str | None] = mapped_column(String(120))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    user: Mapped[User] = relationship()
+
+
+class AuditLog(Base):
+    """Registro de auditoría de solo inserción."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(64), index=True)
+    entity_type: Mapped[str] = mapped_column(String(48))
+    entity_id: Mapped[str | None] = mapped_column(String(64))
+    summary: Mapped[str] = mapped_column(String(300))
+    data: Mapped[dict | None] = mapped_column(JsonType)
+    ip: Mapped[str | None] = mapped_column(String(64))
+
+    user: Mapped[User | None] = relationship()
+
+
+# ---------------------------------------------------------------- impresoras
+
+class PrinterKind(str, enum.Enum):
+    fdm = "fdm"
+    laser = "laser"
+    resin = "resin"
+    other = "other"
+
+
+class ConnectorType(str, enum.Enum):
+    """Adaptador que usará el gateway para hablar con la máquina."""
+
+    flashforge_http = "flashforge_http"   # Adventurer 5M / 5M Pro / AD5X (HTTP 8898)
+    moonraker = "moonraker"               # futuro
+    manual = "manual"                     # sin control remoto
+
+
+class OperationalStatus(str, enum.Enum):
+    """Estado que decide el responsable (no proviene de la máquina)."""
+
+    active = "active"
+    maintenance = "maintenance"
+    inactive = "inactive"
+
+
+class ConnectionStatus(str, enum.Enum):
+    unknown = "unknown"          # nunca probada
+    online = "online"
+    offline = "offline"
+    auth_error = "auth_error"
+    lan_mode_required = "lan_mode_required"
+    error = "error"
+    not_applicable = "not_applicable"  # máquinas manuales
+
+
+class Capability(str, enum.Enum):
+    status_read = "status_read"
+    camera_stream = "camera_stream"
+    file_upload = "file_upload"
+    start_print = "start_print"
+    pause_resume = "pause_resume"
+    cancel = "cancel"
+    temperature_read = "temperature_read"
+    multi_material = "multi_material"
+
+
+class CapabilityState(str, enum.Enum):
+    declared = "declared"        # según documentación, no probada en esta máquina
+    verified = "verified"        # probada en esta máquina
+    failed = "failed"            # se probó y falló
+    unsupported = "unsupported"  # la máquina no la tiene
+
+
+class Printer(Base):
+    __tablename__ = "printers"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    manufacturer: Mapped[str] = mapped_column(String(80))
+    model: Mapped[str] = mapped_column(String(80))
+    serial_number: Mapped[str | None] = mapped_column(String(80))
+    asset_tag: Mapped[str | None] = mapped_column(String(40))
+    kind: Mapped[PrinterKind] = mapped_column(_enum(PrinterKind, "printer_kind"))
+    connector: Mapped[ConnectorType] = mapped_column(_enum(ConnectorType, "connector_type"))
+    ip_address: Mapped[str | None] = mapped_column(String(64))
+    port: Mapped[int | None] = mapped_column(Integer)
+    protocol: Mapped[str | None] = mapped_column(String(32))
+    # Credenciales (p. ej. check code de Flashforge) cifradas con Fernet. Nunca se devuelven.
+    credentials_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+    build_x_mm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    build_y_mm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    build_z_mm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    color_channels: Mapped[int] = mapped_column(Integer, default=1)
+    has_camera: Mapped[bool] = mapped_column(Boolean, default=False)
+    technologies: Mapped[list] = mapped_column(JsonType, default=list)
+    compatible_materials: Mapped[list] = mapped_column(JsonType, default=list)
+    specs: Mapped[dict] = mapped_column(JsonType, default=dict)  # láser: potencia, área, etc.
+    commissioned_on: Mapped[date | None] = mapped_column(Date)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    operational_status: Mapped[OperationalStatus] = mapped_column(
+        _enum(OperationalStatus, "operational_status"), default=OperationalStatus.active)
+    connection_status: Mapped[ConnectionStatus] = mapped_column(
+        _enum(ConnectionStatus, "connection_status"), default=ConnectionStatus.unknown)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Última instantánea normalizada recibida de la máquina (nunca simulada).
+    last_snapshot: Mapped[dict | None] = mapped_column(JsonType)
+    firmware_version: Mapped[str | None] = mapped_column(String(40))
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+    capabilities: Mapped[list[PrinterCapability]] = relationship(
+        back_populates="printer", cascade="all, delete-orphan", order_by="PrinterCapability.capability")
+    channels: Mapped[list[PrinterChannel]] = relationship(
+        back_populates="printer", cascade="all, delete-orphan", order_by="PrinterChannel.index")
+
+    __table_args__ = (
+        CheckConstraint("color_channels >= 1 AND color_channels <= 16", name="ck_printer_channels"),
+        CheckConstraint("port IS NULL OR (port > 0 AND port < 65536)", name="ck_printer_port"),
+    )
+
+
+class PrinterCapability(Base):
+    __tablename__ = "printer_capabilities"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    printer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("printers.id", ondelete="CASCADE"))
+    capability: Mapped[Capability] = mapped_column(_enum(Capability, "capability"))
+    state: Mapped[CapabilityState] = mapped_column(_enum(CapabilityState, "capability_state"))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    evidence: Mapped[str | None] = mapped_column(String(300))
+
+    printer: Mapped[Printer] = relationship(back_populates="capabilities")
+
+    __table_args__ = (UniqueConstraint("printer_id", "capability", name="uq_printer_capability"),)
+
+
+class PrinterChannel(Base):
+    """Canal de material (multicolor). Una impresora monocolor tiene un canal."""
+
+    __tablename__ = "printer_channels"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    printer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("printers.id", ondelete="CASCADE"))
+    index: Mapped[int] = mapped_column(Integer)
+    spool_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("spools.id", ondelete="SET NULL"))
+
+    printer: Mapped[Printer] = relationship(back_populates="channels")
+    spool: Mapped[Spool | None] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("printer_id", "index", name="uq_printer_channel_index"),
+        UniqueConstraint("spool_id", name="uq_channel_spool"),  # una bobina en un solo canal
+    )
+
+
+# ---------------------------------------------------------------- materiales
+
+class MaterialType(Base):
+    __tablename__ = "material_types"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(24), unique=True)  # PLA, PETG, ...
+    name: Mapped[str] = mapped_column(String(80))
+    density_g_cm3: Mapped[Decimal | None] = mapped_column(Numeric(5, 3))
+    min_stock_g: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class SpoolStatus(str, enum.Enum):
+    sealed = "sealed"
+    in_use = "in_use"
+    empty = "empty"
+    archived = "archived"
+
+
+class Spool(Base):
+    __tablename__ = "spools"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code: Mapped[str] = mapped_column(String(24), unique=True)  # SPL-000001
+    brand: Mapped[str] = mapped_column(String(80))
+    material_type_id: Mapped[int] = mapped_column(ForeignKey("material_types.id"))
+    color_name: Mapped[str] = mapped_column(String(60))
+    color_hex: Mapped[str | None] = mapped_column(String(7))
+    initial_net_weight_g: Mapped[Decimal] = mapped_column(Numeric(10, 1))
+    empty_spool_weight_g: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
+    purchase_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="DOP")
+    purchased_on: Mapped[date | None] = mapped_column(Date)
+    supplier: Mapped[str | None] = mapped_column(String(120))
+    location: Mapped[str | None] = mapped_column(String(80))
+    low_stock_threshold_g: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
+    status: Mapped[SpoolStatus] = mapped_column(_enum(SpoolStatus, "spool_status"), default=SpoolStatus.sealed)
+    compatible_printer_ids: Mapped[list] = mapped_column(JsonType, default=list)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    material_type: Mapped[MaterialType] = relationship()
+
+    __table_args__ = (
+        CheckConstraint("initial_net_weight_g > 0", name="ck_spool_initial_weight"),
+        CheckConstraint("purchase_price >= 0", name="ck_spool_price"),
+        CheckConstraint("color_hex IS NULL OR color_hex ~ '^#[0-9A-Fa-f]{6}$'", name="ck_spool_color_hex"),
+    )
+
+
+class MovementKind(str, enum.Enum):
+    receipt = "receipt"          # entrada de bobina (+)
+    consumption = "consumption"  # consumo conciliado (-)
+    adjustment = "adjustment"    # ajuste por pesaje o corrección (+/-)
+    loss = "loss"                # pérdida (-), p. ej. impresión fallida
+    waste = "waste"              # desperdicio (-), purgas, pruebas
+    recovery = "recovery"        # filamento recuperado (+)
+
+
+MOVEMENT_SIGN = {
+    MovementKind.receipt: 1,
+    MovementKind.consumption: -1,
+    MovementKind.loss: -1,
+    MovementKind.waste: -1,
+    MovementKind.recovery: 1,
+    MovementKind.adjustment: 0,  # el signo lo trae la cantidad
+}
+
+
+class InventoryMovement(Base):
+    """Libro mayor de inventario. Nunca se actualiza ni se borra una fila."""
+
+    __tablename__ = "inventory_movements"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    spool_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("spools.id"), index=True)
+    kind: Mapped[MovementKind] = mapped_column(_enum(MovementKind, "movement_kind"))
+    quantity_g: Mapped[Decimal] = mapped_column(Numeric(10, 2))  # con signo
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(14, 6))   # costo por gramo al momento
+    reason: Mapped[str | None] = mapped_column(String(300))
+    reference_type: Mapped[str | None] = mapped_column(String(32))
+    reference_id: Mapped[str | None] = mapped_column(String(64))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+    spool: Mapped[Spool] = relationship()
+    user: Mapped[User | None] = relationship()
+
+    __table_args__ = (CheckConstraint("quantity_g <> 0", name="ck_movement_nonzero"),)
+
+
+class ReservationStatus(str, enum.Enum):
+    active = "active"
+    released = "released"
+    consumed = "consumed"
+
+
+class MaterialReservation(Base):
+    __tablename__ = "material_reservations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    spool_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("spools.id"), index=True)
+    grams: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    status: Mapped[ReservationStatus] = mapped_column(
+        _enum(ReservationStatus, "reservation_status"), default=ReservationStatus.active)
+    reference_type: Mapped[str | None] = mapped_column(String(32))
+    reference_id: Mapped[str | None] = mapped_column(String(64))
+    note: Mapped[str | None] = mapped_column(String(300))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    spool: Mapped[Spool] = relationship()
+
+    __table_args__ = (CheckConstraint("grams > 0", name="ck_reservation_positive"),)
