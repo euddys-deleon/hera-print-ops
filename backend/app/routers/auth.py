@@ -12,7 +12,17 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import Actor, get_human_actor, require
 from ..models import AuditLog, Role, User, UserSession
-from ..schemas import LoginIn, PasswordChange, PasswordReset, SessionOut, UserCreate, UserOut, UserUpdate
+from ..schemas import (
+    LoginIn,
+    PasswordChange,
+    PasswordReset,
+    RecoveryIn,
+    RecoveryRequestOut,
+    SessionOut,
+    UserCreate,
+    UserOut,
+    UserUpdate,
+)
 from ..security import (
     ROLE_PERMISSIONS,
     LoginRateLimiter,
@@ -112,6 +122,31 @@ def login(body: LoginIn, request: Request, response: Response, bearer: bool = Fa
     return _session_out(user, sess, token if bearer else None)
 
 
+RECOVERY_MSG = ("Si la cuenta existe y está activa, la administración recibió la solicitud. "
+                "Te entregarán una contraseña temporal por un canal seguro.")
+recovery_limiter = LoginRateLimiter(3, 900)
+
+
+@router.post("/recovery", status_code=202)
+def request_recovery(body: RecoveryIn, request: Request, db: Session = Depends(get_db)):
+    """Solicitud de recuperación sin correo saliente: queda en la auditoría y la ve la
+    administración en Usuarios. La respuesta es siempre la misma (no revela si la cuenta existe)."""
+    ip = request.client.host if request.client else "?"
+    if recovery_limiter.blocked(ip):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Demasiadas solicitudes. Espere unos minutos.")
+    recovery_limiter.fail(ip)
+    user = _find_login_user(db, body.email.strip().lower())
+    if user is not None and user.is_active:
+        recent = db.scalar(select(func.count()).select_from(AuditLog).where(
+            AuditLog.action == "auth.recovery_requested", AuditLog.entity_id == str(user.id),
+            AuditLog.at > datetime.now(UTC) - timedelta(minutes=15)))
+        if not recent:
+            audit.record(db, actor=None, action="auth.recovery_requested", entity_type="user", entity_id=user.id,
+                         summary=f"Solicitud de recuperación de contraseña de {user.email}", data={"ip": ip})
+            db.commit()
+    return {"detail": RECOVERY_MSG}
+
+
 @router.post("/logout", status_code=204)
 def logout(response: Response, actor: Actor = Depends(get_human_actor), db: Session = Depends(get_db)):
     sess = db.get(UserSession, actor.session.id)
@@ -170,6 +205,25 @@ def list_users(actor: Actor = Depends(MANAGE_USERS), db: Session = Depends(get_d
         o.last_login_at, o.active_sessions = last.get(u.id), active.get(u.id, 0)
         out.append(o)
     return out
+
+
+@users_router.get("/recovery-requests", response_model=list[RecoveryRequestOut])
+def recovery_requests(actor: Actor = Depends(MANAGE_USERS), db: Session = Depends(get_db)):
+    """Solicitudes de los últimos 30 días que siguen pendientes: sin restablecimiento
+    ni cambio de contraseña posterior."""
+    since = datetime.now(UTC) - timedelta(days=30)
+    rows = db.execute(select(AuditLog.entity_id, func.max(AuditLog.at)).where(
+        AuditLog.action == "auth.recovery_requested", AuditLog.at > since).group_by(AuditLog.entity_id)).all()
+    out: list[RecoveryRequestOut] = []
+    for uid, at in rows:
+        done = db.scalar(select(func.count()).select_from(AuditLog).where(
+            AuditLog.action.in_(("user.password_reset", "user.password_change")),
+            AuditLog.entity_id == uid, AuditLog.at > at))
+        user = db.get(User, uuid.UUID(uid))
+        if not done and user is not None and user.is_active:
+            out.append(RecoveryRequestOut(user_id=user.id, email=user.email, full_name=user.full_name,
+                                          requested_at=at))
+    return sorted(out, key=lambda r: r.requested_at, reverse=True)
 
 
 @users_router.patch("/{user_id}", response_model=UserOut)

@@ -17,7 +17,7 @@ from app.config import get_settings  # noqa: E402
 from app.db import SessionLocal, get_engine, reset_engine  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.models import MaterialType, Role, User  # noqa: E402
-from app.routers.auth import limiter  # noqa: E402
+from app.routers.auth import limiter, recovery_limiter  # noqa: E402
 from app.security import hash_password  # noqa: E402
 
 PASSWORD = "contraseña-segura-123"
@@ -42,6 +42,7 @@ def _clean():
             "TRUNCATE integration_deliveries, integrations, api_keys, audit_log, inventory_movements, material_reservations, printer_channels, "
             "printer_capabilities, printers, spools, material_types, user_sessions, users RESTART IDENTITY CASCADE"))
     limiter._hits.clear()
+    recovery_limiter._hits.clear()
     yield
 
 

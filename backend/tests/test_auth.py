@@ -173,3 +173,26 @@ def test_entrar_con_nombre_de_usuario(client, make_user):
 def test_salud_de_la_base(client):
     r = client.get("/api/health/db")
     assert r.status_code == 200 and r.json()["db"] == "ok"
+
+
+def test_recuperacion_llega_a_administracion(client, login, make_user):
+    h = login(Role.admin)
+    u = make_user(Role.operator, email="olvido@pruebas.sirynix.com")
+    # Misma respuesta exista o no la cuenta.
+    r1 = client.post("/api/auth/recovery", json={"email": "olvido"})
+    r2 = client.post("/api/auth/recovery", json={"email": "nadie@pruebas.sirynix.com"})
+    assert r1.status_code == r2.status_code == 202 and r1.json() == r2.json()
+    pend = client.get("/api/users/recovery-requests", headers=h).json()
+    assert [p["email"] for p in pend] == [u.email]
+    # Al restablecerla, la solicitud deja de estar pendiente.
+    r = client.post(f"/api/users/{u.id}/reset-password", headers=h, json={"new_password": "temporal-segura-123"})
+    assert r.status_code == 204
+    assert client.get("/api/users/recovery-requests", headers=h).json() == []
+
+
+def test_recuperacion_limitada_y_solo_administracion(client, login):
+    for _ in range(3):
+        assert client.post("/api/auth/recovery", json={"email": "x@pruebas.sirynix.com"}).status_code == 202
+    assert client.post("/api/auth/recovery", json={"email": "x@pruebas.sirynix.com"}).status_code == 429
+    h = login(Role.operator)
+    assert client.get("/api/users/recovery-requests", headers=h).status_code == 403

@@ -15,13 +15,31 @@ export function Field({ label, hint, children, className = "" }: { label: string
   );
 }
 
-export function Button({ variant = "quiet", ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "quiet" | "danger" }) {
+// Onda desde el punto pulsado: confirma el toque sin bloquear la acción.
+function ripple(e: React.PointerEvent<HTMLButtonElement>) {
+  const b = e.currentTarget;
+  if (b.disabled || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const r = b.getBoundingClientRect();
+  const size = Math.max(r.width, r.height);
+  const s = document.createElement("span");
+  s.className = "ripple";
+  s.style.width = s.style.height = `${size}px`;
+  s.style.left = `${e.clientX - r.left - size / 2}px`;
+  s.style.top = `${e.clientY - r.top - size / 2}px`;
+  b.appendChild(s);
+  s.addEventListener("animationend", () => s.remove());
+}
+
+export function Button({ variant = "quiet", onPointerDown, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "quiet" | "danger" }) {
   const styles = {
-    primary: "bg-accent text-plum-950 font-semibold hover:bg-accent-soft",
+    primary: "btn-primary bg-accent text-plum-950 font-semibold",
     quiet: "border border-plum-700 text-pla hover:border-plum-500 hover:bg-plum-850",
     danger: "border border-fault/50 text-fault hover:bg-fault/10",
   }[variant];
-  return <button {...props} className={`rounded-[4px] px-3.5 py-2 text-sm disabled:opacity-50 ${styles} ${props.className ?? ""}`} />;
+  return (
+    <button {...props} onPointerDown={(e) => { ripple(e); onPointerDown?.(e); }}
+      className={`btn rounded-[4px] px-3.5 py-2 text-sm disabled:opacity-50 ${styles} ${props.className ?? ""}`} />
+  );
 }
 
 export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode }) {

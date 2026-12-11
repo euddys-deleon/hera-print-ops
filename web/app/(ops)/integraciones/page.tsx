@@ -1,5 +1,6 @@
 "use client";
 
+import PasswordInput from "@/components/PasswordInput";
 import { useCallback, useEffect, useState } from "react";
 import { can, useSession } from "@/components/Shell";
 import { Button, Field, inputCls, Modal, Notice } from "@/components/ui";
@@ -359,7 +360,7 @@ function ConnectionForm({ catalog, onDone }: { catalog: IntegrationCatalog; onDo
       {(kind === "webhook" || auth !== "none") && (
         <Field label={kind === "webhook" ? "Secreto de firma (opcional)" : "Token o clave"} className="sm:col-span-2"
           hint={kind === "webhook" ? "Si lo indica, cada envío lleva X-Hera-Signature (HMAC-SHA256) para que el receptor lo verifique." : "Se guarda cifrado y nunca se vuelve a mostrar."}>
-          <input name="secret" type="password" autoComplete="off" className={inputCls} />
+          <PasswordInput name="secret" autoComplete="off" className={inputCls} />
         </Field>
       )}
       {kind === "webhook" && (

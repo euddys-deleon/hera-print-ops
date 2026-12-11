@@ -47,7 +47,7 @@ export default function Printers() {
             return (
               <li key={p.id}>
                 <Link href={`/impresoras/${p.id}`}
-                  className="group flex h-full flex-col rounded-[6px] border border-plum-700 bg-plum-900 p-5 transition-colors hover:border-accent focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                  className="lift group flex h-full flex-col rounded-[6px] border border-plum-700 bg-plum-900 p-5 hover:border-accent focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
                   <div className="flex flex-1 items-center justify-center">
                     <div className="w-full max-w-[15rem]">
                       <MachineVisual printer={p} channelColors={channelColorsOf(p, spoolColors)} />

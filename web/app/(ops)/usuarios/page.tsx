@@ -1,11 +1,12 @@
 "use client";
 
+import PasswordInput from "@/components/PasswordInput";
 import { useCallback, useEffect, useState } from "react";
 import { can, useSession } from "@/components/Shell";
 import { Button, Field, inputCls, Modal, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
 import { when } from "@/lib/format";
-import type { ManagedUser, Role } from "@/lib/types";
+import type { ManagedUser, RecoveryRequest, Role } from "@/lib/types";
 
 const ROLES: { value: Role; label: string; does: string }[] = [
   { value: "admin", label: "Administración", does: "Todo, incluidos usuarios" },
@@ -25,9 +26,11 @@ export default function Users() {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [filter, setFilter] = useState<"active" | "all">("active");
   const [flash, setFlash] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<RecoveryRequest[]>([]);
 
   const load = useCallback(() => {
     api<ManagedUser[]>("/users").then(setUsers).catch((e) => setError(e.message));
+    api<RecoveryRequest[]>("/users/recovery-requests").then(setRecovery).catch(() => setRecovery([]));
   }, []);
   useEffect(load, [load]);
 
@@ -69,6 +72,27 @@ export default function Users() {
       </header>
 
       {flash && <div className="mt-5"><Notice kind="ok">{flash}</Notice></div>}
+
+      {recovery.length > 0 && (
+        <section className="reveal mt-6 rounded-[6px] border border-accent/60 bg-plum-900 p-5" aria-labelledby="rec-h">
+          <h2 id="rec-h" className="font-semibold text-pla">Piden recuperar su contraseña</h2>
+          <p className="mt-1 text-sm text-pla-dim">HERA no envía correos: confirme que es la persona y póngale una contraseña nueva. La solicitud desaparece al hacerlo.</p>
+          <ul className="mt-3 divide-y divide-plum-800">
+            {recovery.map((r) => {
+              const u = users?.find((x) => x.id === r.user_id);
+              return (
+                <li key={r.user_id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                  <div>
+                    <p className="font-medium text-pla">{r.full_name}</p>
+                    <p className="text-xs text-pla-dim">{r.email} · lo pidió {when(r.requested_at)}</p>
+                  </div>
+                  {u && <Button onClick={() => setDialog({ mode: "password", user: u })}>Poner contraseña nueva</Button>}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <div className="mt-6 flex gap-2 text-sm" role="group" aria-label="Filtro">
         {(["active", "all"] as const).map((f) => (
@@ -184,7 +208,7 @@ function UserForm({ user, self = false, onDone }: { user?: ManagedUser; self?: b
       <Field label="Departamento (opcional)"><input name="department" defaultValue={user?.department ?? ""} className={inputCls} /></Field>
       {!user && (
         <Field label="Contraseña inicial" className="sm:col-span-2" hint="Mínimo 12 caracteres. Entréguela por un canal privado y pida que la cambie al entrar.">
-          <input name="password" type="password" required minLength={12} autoComplete="new-password" className={inputCls} />
+          <PasswordInput name="password" required minLength={12} autoComplete="new-password" className={inputCls} />
         </Field>
       )}
       {error && <div className="sm:col-span-2"><Notice kind="error">{error}</Notice></div>}
@@ -214,8 +238,8 @@ function PasswordForm({ user, onDone }: { user: ManagedUser; onDone: () => void 
   return (
     <form onSubmit={submit} className="grid gap-4">
       <p className="text-sm text-pla-dim">Se cerrarán todas las sesiones de {user.email}.</p>
-      <Field label="Nueva contraseña" hint="Mínimo 12 caracteres."><input name="a" type="password" required minLength={12} autoComplete="new-password" className={inputCls} /></Field>
-      <Field label="Repetir contraseña"><input name="b" type="password" required minLength={12} autoComplete="new-password" className={inputCls} /></Field>
+      <Field label="Nueva contraseña" hint="Mínimo 12 caracteres."><PasswordInput name="a" required minLength={12} autoComplete="new-password" className={inputCls} /></Field>
+      <Field label="Repetir contraseña"><PasswordInput name="b" required minLength={12} autoComplete="new-password" className={inputCls} /></Field>
       {error && <Notice kind="error">{error}</Notice>}
       <div><Button variant="primary" disabled={busy}>{busy ? "Guardando…" : "Restablecer contraseña"}</Button></div>
     </form>

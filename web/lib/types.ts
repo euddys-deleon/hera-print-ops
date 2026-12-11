@@ -186,3 +186,5 @@ export interface ManagedUser {
   last_login_at: string | null;
   active_sessions: number | null;
 }
+
+export type RecoveryRequest = { user_id: string; email: string; full_name: string; requested_at: string };

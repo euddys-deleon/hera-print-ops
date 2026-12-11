@@ -1,5 +1,6 @@
 "use client";
 
+import PasswordInput from "@/components/PasswordInput";
 import { useEffect, useState } from "react";
 import MachineVisual from "@/components/MachineVisual";
 import { can, useSession } from "@/components/Shell";
@@ -197,7 +198,7 @@ export function PrinterForm({ printer, onDone }: { printer?: Printer; onDone: ()
           <Field label="Puerto"><input name="port" type="number" defaultValue={printer?.port ?? 8898} className={inputCls} /></Field>
           <Field label="Número de serie"><input name="serial_number" defaultValue={printer?.serial_number ?? ""} className={inputCls} /></Field>
           <Field label="Check code" hint={printer?.has_credentials ? "Ya guardado. Escriba uno nuevo solo para reemplazarlo." : "Se guarda cifrado y nunca se vuelve a mostrar."}>
-            <input name="check_code" type="password" autoComplete="off" className={inputCls} />
+            <PasswordInput name="check_code" autoComplete="off" className={inputCls} />
           </Field>
         </>
       )}

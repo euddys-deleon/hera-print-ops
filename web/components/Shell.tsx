@@ -1,5 +1,6 @@
 "use client";
 
+import PasswordInput from "@/components/PasswordInput";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState } from "react";
@@ -64,10 +65,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     <SessionCtx.Provider value={session}>
       <div className="min-h-dvh md:grid md:grid-cols-[13.5rem_1fr]">
         <aside className="border-b border-plum-700 bg-plum-950 md:sticky md:top-0 md:h-dvh md:border-r md:border-b-0">
-          <div className="flex items-baseline justify-between px-5 pt-5 pb-4 md:block">
-            <p className="h-cond text-3xl tracking-tight text-pla">HERA</p>
-            <p className="text-xs text-plum-400 md:mt-1">Impresión 3D · SIRYNIX</p>
-          </div>
+          <Link href="/" className="flex items-center justify-between px-5 pt-5 pb-4 md:block" aria-label="HERA, ir al panel">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/marca/hera-logo.png" alt="HERA" width={170} height={64} className="brand-mark w-32 md:w-40" />
+            <p className="text-xs text-plum-400 md:mt-2">Impresión 3D de SIRYNIX</p>
+          </Link>
           <nav aria-label="Secciones" className="flex gap-1 overflow-x-auto px-3 pb-3 md:block md:space-y-0.5">
             {[...LIVE,
               ...(can(session, "integrations:manage") ? [{ href: "/integraciones", label: "Integraciones" }] : []),
@@ -79,8 +81,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                   key={l.href}
                   href={l.href}
                   aria-current={active ? "page" : undefined}
-                  className={`block shrink-0 rounded-[4px] px-3 py-2 text-[0.95rem] ${
-                    active ? "bg-plum-800 text-pla shadow-[inset_3px_0_0_var(--color-accent)]" : "text-pla-dim hover:bg-plum-850 hover:text-pla"
+                  className={`nav-link block shrink-0 rounded-[4px] px-3 py-2 text-[0.95rem] ${
+                    active ? "bg-plum-800 text-pla" : "text-pla-dim hover:bg-plum-850 hover:text-pla"
                   }`}
                 >
                   {l.label}
@@ -102,16 +104,16 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           <div className="hidden border-t border-plum-800 px-6 py-4 md:absolute md:inset-x-0 md:bottom-0 md:block">
             <p className="truncate text-sm">{session.user.full_name}</p>
             <div className="mt-1 flex gap-4">
-              <button onClick={() => setPwOpen(true)} className="text-sm text-plum-400 underline-offset-4 hover:text-pla hover:underline">
+              <button onClick={() => setPwOpen(true)} className="link-underline whitespace-nowrap text-sm text-plum-400 hover:text-pla">
                 Mi contraseña
               </button>
-              <button onClick={logout} className="text-sm text-plum-400 underline-offset-4 hover:text-pla hover:underline">
+              <button onClick={logout} className="link-underline whitespace-nowrap text-sm text-plum-400 hover:text-pla">
                 Cerrar sesión
               </button>
             </div>
           </div>
         </aside>
-        <main className="min-w-0 px-5 py-6 md:px-10 md:py-9">{children}</main>
+        <main key={path} className="page-enter min-w-0 px-5 py-6 md:px-10 md:py-9">{children}</main>
       </div>
       <Modal open={pwOpen} onClose={() => setPwOpen(false)} title="Cambiar mi contraseña">
         <OwnPassword onDone={() => setPwOpen(false)} />
@@ -142,9 +144,9 @@ function OwnPassword({ onDone }: { onDone: () => void }) {
   }
   return (
     <form onSubmit={submit} className="grid gap-4">
-      <Field label="Contraseña actual"><input name="current" type="password" required autoComplete="current-password" className={inputCls} /></Field>
-      <Field label="Nueva contraseña" hint="Mínimo 12 caracteres. Se cerrarán sus otras sesiones."><input name="next" type="password" required minLength={12} autoComplete="new-password" className={inputCls} /></Field>
-      <Field label="Repetir nueva contraseña"><input name="repeat" type="password" required minLength={12} autoComplete="new-password" className={inputCls} /></Field>
+      <Field label="Contraseña actual"><PasswordInput name="current" required autoComplete="current-password" className={inputCls} /></Field>
+      <Field label="Nueva contraseña" hint="Mínimo 12 caracteres. Se cerrarán sus otras sesiones."><PasswordInput name="next" required minLength={12} autoComplete="new-password" className={inputCls} /></Field>
+      <Field label="Repetir nueva contraseña"><PasswordInput name="repeat" required minLength={12} autoComplete="new-password" className={inputCls} /></Field>
       {error && <Notice kind="error">{error}</Notice>}
       {ok && <Notice kind="ok">Contraseña cambiada</Notice>}
       <div><Button variant="primary" disabled={busy}>{busy ? "Guardando…" : "Cambiar contraseña"}</Button></div>

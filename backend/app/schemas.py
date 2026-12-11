@@ -62,6 +62,18 @@ class PasswordReset(BaseModel):
     new_password: str = Field(min_length=12, max_length=256)
 
 
+class RecoveryIn(BaseModel):
+    # Correo o usuario, igual que en el acceso.
+    email: str = Field(min_length=1, max_length=254)
+
+
+class RecoveryRequestOut(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    full_name: str
+    requested_at: datetime
+
+
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=12, max_length=256)
