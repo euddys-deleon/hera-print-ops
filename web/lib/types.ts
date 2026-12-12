@@ -1,7 +1,7 @@
 export type Role = "admin" | "production_manager" | "operator" | "requester" | "viewer";
 
 export interface Session {
-  user: { id: string; email: string; full_name: string; role: Role; department: string | null };
+  user: { id: string; email: string; full_name: string; role: Role; department: string | null; company?: string | null; job_title?: string | null };
   csrf_token: string;
   expires_at: string;
   permissions: string[];
@@ -181,6 +181,8 @@ export interface ManagedUser {
   full_name: string;
   role: Role;
   department: string | null;
+  company?: string | null;
+  job_title?: string | null;
   is_active: boolean;
   created_at: string | null;
   last_login_at: string | null;
@@ -188,3 +190,40 @@ export interface ManagedUser {
 }
 
 export type RecoveryRequest = { user_id: string; email: string; full_name: string; requested_at: string };
+
+export type RequestStatus =
+  | "received" | "reviewing" | "approved" | "queued" | "printing"
+  | "post_processing" | "ready" | "delivered" | "rejected" | "cancelled";
+export type RequestPriority = "low" | "normal" | "high" | "urgent";
+
+export interface RequestFile { id: string; filename: string; kind: "image" | "model" | "document"; content_type: string; size: number; created_at: string }
+
+export interface PrintRequest {
+  id: string;
+  number: number;
+  code: string;
+  title: string;
+  description: string | null;
+  width_mm: string | null;
+  depth_mm: string | null;
+  height_mm: string | null;
+  color: string;
+  material: string | null;
+  quantity: number;
+  priority: RequestPriority;
+  needed_by: string | null;
+  status: RequestStatus;
+  status_note: string | null;
+  progress_pct: number;
+  overall_pct: number | null;
+  ahead: number | null;
+  printer_name: string | null;
+  created_at: string;
+  updated_at: string;
+  files: RequestFile[];
+  events: { at: string; status: RequestStatus; note: string | null }[];
+  requester_name: string | null;
+  requester: { id: string; full_name: string; email: string; company: string | null; job_title: string | null; department: string | null } | null;
+  internal_priority: number | null;
+  internal_notes: string | null;
+}

@@ -60,6 +60,9 @@ class Perm:
     AUDIT_VIEW = "audit:view"
     USERS_MANAGE = "users:manage"
     INTEGRATIONS_MANAGE = "integrations:manage"  # claves de API, MCP y conexiones salientes
+    REQUESTS_CREATE = "requests:create"      # pedir impresiones y seguir las propias
+    REQUESTS_WORK = "requests:work"          # ver la cola y avanzar fases de producción
+    REQUESTS_MANAGE = "requests:manage"      # datos privados del solicitante, prioridad interna, aceptar/rechazar
 
 
 _ALL = {v for k, v in vars(Perm).items() if not k.startswith("_")}
@@ -70,9 +73,10 @@ ROLE_PERMISSIONS: dict[Role, set[str]] = {
     Role.operator: {
         Perm.PRINTERS_VIEW, Perm.PRINTERS_CONTROL, Perm.PRINTERS_TEST,
         Perm.INVENTORY_VIEW, Perm.INVENTORY_MANAGE, Perm.DASHBOARD_VIEW,
+        Perm.REQUESTS_CREATE, Perm.REQUESTS_WORK,
     },
-    # Un solicitante no controla impresoras ni modifica inventario.
-    Role.requester: {Perm.DASHBOARD_VIEW},
+    # Un solicitante no controla impresoras ni modifica inventario: solo pide y sigue lo suyo.
+    Role.requester: {Perm.REQUESTS_CREATE},
     Role.viewer: {Perm.PRINTERS_VIEW, Perm.INVENTORY_VIEW, Perm.DASHBOARD_VIEW},
 }
 

@@ -18,6 +18,8 @@ from .models import (
     MovementKind,
     OperationalStatus,
     PrinterKind,
+    RequestPriority,
+    RequestStatus,
     ReservationStatus,
     Role,
     SpoolStatus,
@@ -45,6 +47,8 @@ class UserOut(ORM):
     full_name: str
     role: Role
     department: str | None
+    company: str | None = None
+    job_title: str | None = None
     is_active: bool
     created_at: datetime | None = None
     last_login_at: datetime | None = None
@@ -55,11 +59,30 @@ class UserUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     role: Role | None = None
     department: str | None = Field(default=None, max_length=120)
+    company: str | None = Field(default=None, max_length=160)
+    job_title: str | None = Field(default=None, max_length=120)
     is_active: bool | None = None
 
 
 class PasswordReset(BaseModel):
     new_password: str = Field(min_length=12, max_length=256)
+
+
+class RegisterIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=256)
+    company: str = Field(min_length=2, max_length=160)
+    job_title: str = Field(min_length=2, max_length=120)
+    department: str = Field(min_length=2, max_length=120)
+
+    @field_validator("full_name", "company", "job_title", "department")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("demasiado corto")
+        return v
 
 
 class RecoveryIn(BaseModel):
@@ -93,6 +116,8 @@ class UserCreate(BaseModel):
     password: Annotated[str, Field(min_length=12, max_length=256)]
     role: Role
     department: str | None = Field(default=None, max_length=120)
+    company: str | None = Field(default=None, max_length=160)
+    job_title: str | None = Field(default=None, max_length=120)
 
 
 # ---------------------------------------------------------------- impresoras
@@ -446,3 +471,93 @@ class DeliveryOut(ORM):
     duration_ms: int | None
     error: str | None
     created_at: datetime
+
+
+# ---------------------------------------------------------------- solicitudes
+
+Mm = Annotated[Decimal, Field(gt=0, le=5000, max_digits=6, decimal_places=1)]
+
+
+class RequestCreate(BaseModel):
+    title: str = Field(min_length=3, max_length=160)
+    description: str | None = Field(default=None, max_length=4000)
+    width_mm: Mm | None = None
+    depth_mm: Mm | None = None
+    height_mm: Mm | None = None
+    color: str = Field(min_length=1, max_length=80)
+    material: str | None = Field(default=None, max_length=40)
+    quantity: int = Field(ge=1, le=10000)
+    priority: RequestPriority = RequestPriority.normal
+    needed_by: date | None = None
+
+
+class RequestFileOut(ORM):
+    id: uuid.UUID
+    filename: str
+    kind: str
+    content_type: str
+    size: int
+    created_at: datetime
+
+
+class RequestEventOut(ORM):
+    at: datetime
+    status: RequestStatus
+    note: str | None
+
+
+class RequesterOut(ORM):
+    """Datos privados del solicitante: solo para quien gestiona solicitudes."""
+    id: uuid.UUID
+    full_name: str
+    email: str
+    company: str | None
+    job_title: str | None
+    department: str | None
+
+
+class RequestOut(BaseModel):
+    id: uuid.UUID
+    number: int
+    code: str
+    title: str
+    description: str | None
+    width_mm: Decimal | None
+    depth_mm: Decimal | None
+    height_mm: Decimal | None
+    color: str
+    material: str | None
+    quantity: int
+    priority: RequestPriority
+    needed_by: date | None
+    status: RequestStatus
+    status_note: str | None
+    progress_pct: int
+    overall_pct: int | None       # avance según la fase (no es una medición de la impresora)
+    ahead: int | None             # solicitudes por delante en la cola
+    printer_name: str | None
+    created_at: datetime
+    updated_at: datetime
+    files: list[RequestFileOut]
+    events: list[RequestEventOut]
+    requester_name: str | None = None
+    # Solo con permiso de gestión:
+    requester: RequesterOut | None = None
+    internal_priority: int | None = None
+    internal_notes: str | None = None
+
+
+class RequestStatusChange(BaseModel):
+    status: RequestStatus
+    note: str | None = Field(default=None, max_length=500)
+    progress_pct: int | None = Field(default=None, ge=0, le=100)
+    printer_id: uuid.UUID | None = None
+
+
+class RequestProgress(BaseModel):
+    progress_pct: int = Field(ge=0, le=100)
+
+
+class RequestInternal(BaseModel):
+    internal_priority: int | None = Field(default=None, ge=-100, le=100)
+    internal_notes: str | None = Field(default=None, max_length=4000)

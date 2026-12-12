@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     login_max_attempts: int = 5
     login_window_seconds: int = 300
 
+    # Registro abierto de solicitantes (solo pueden pedir impresiones y ver lo suyo).
+    allow_self_registration: bool = True
+    # Adjuntos de solicitudes. Vercel limita el cuerpo de cada petición a 4,5 MB.
+    request_file_max_bytes: int = 4_000_000
+    request_max_files: int = 6
+
     # Tiempo máximo de las llamadas a impresoras (segundos).
     printer_timeout_s: float = 5.0
 

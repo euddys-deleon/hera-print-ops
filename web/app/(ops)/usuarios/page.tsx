@@ -11,8 +11,8 @@ import type { ManagedUser, RecoveryRequest, Role } from "@/lib/types";
 const ROLES: { value: Role; label: string; does: string }[] = [
   { value: "admin", label: "Administración", does: "Todo, incluidos usuarios" },
   { value: "production_manager", label: "Responsable de producción", does: "Todo salvo usuarios; gestiona integraciones" },
-  { value: "operator", label: "Operación", does: "Prueba conexiones, mueve inventario y reservas" },
-  { value: "requester", label: "Solicitante", does: "Ve el panel; no toca impresoras ni inventario" },
+  { value: "operator", label: "Operación", does: "Prueba conexiones, mueve inventario y avanza la cola de producción" },
+  { value: "requester", label: "Solicitante", does: "Pide impresiones y sigue solo las suyas; no ve el taller" },
   { value: "viewer", label: "Solo lectura", does: "Ve impresoras, inventario y panel" },
 ];
 const roleLabel = (r: Role) => ROLES.find((x) => x.value === r)?.label ?? r;
@@ -125,6 +125,7 @@ export default function Users() {
                     <td className="px-4 py-3">
                       <p className="font-medium text-pla">{u.full_name}{me && <span className="ml-2 text-xs text-accent-soft">usted</span>}</p>
                       <p className="text-xs text-pla-dim">{u.email}{u.department && ` · ${u.department}`}</p>
+                      {(u.company || u.job_title) && <p className="text-xs text-plum-400">{[u.job_title, u.company].filter(Boolean).join(", ")}</p>}
                       {!u.is_active && <p className="text-xs text-fault">Desactivado</p>}
                     </td>
                     <td className="px-4 py-3">{roleLabel(u.role)}</td>
@@ -178,12 +179,12 @@ function UserForm({ user, self = false, onDone }: { user?: ManagedUser; self?: b
     setError(null);
     try {
       if (user) {
-        const body: Record<string, unknown> = { full_name: str("full_name"), department: str("department") };
+        const body: Record<string, unknown> = { full_name: str("full_name"), department: str("department"), company: str("company"), job_title: str("job_title") };
         if (!self) body.role = f.get("role");
         await api(`/users/${user.id}`, { method: "PATCH", json: body });
       } else {
         await api("/users", { json: { email: str("email"), full_name: str("full_name"), department: str("department"),
-          role: f.get("role"), password: String(f.get("password") ?? "") } });
+          company: str("company"), job_title: str("job_title"), role: f.get("role"), password: String(f.get("password") ?? "") } });
       }
       onDone();
     } catch (err) {
@@ -206,6 +207,10 @@ function UserForm({ user, self = false, onDone }: { user?: ManagedUser; self?: b
         </select>
       </Field>
       <Field label="Departamento (opcional)"><input name="department" defaultValue={user?.department ?? ""} className={inputCls} /></Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Empresa (opcional)"><input name="company" maxLength={160} defaultValue={user?.company ?? ""} className={inputCls} /></Field>
+        <Field label="Puesto (opcional)"><input name="job_title" maxLength={120} defaultValue={user?.job_title ?? ""} className={inputCls} /></Field>
+      </div>
       {!user && (
         <Field label="Contraseña inicial" className="sm:col-span-2" hint="Mínimo 12 caracteres. Entréguela por un canal privado y pida que la cambie al entrar.">
           <PasswordInput name="password" required minLength={12} autoComplete="new-password" className={inputCls} />

@@ -27,6 +27,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     Numeric,
+    Sequence,
     String,
     Text,
     UniqueConstraint,
@@ -62,6 +63,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[Role] = mapped_column(_enum(Role, "role"))
     department: Mapped[str | None] = mapped_column(String(120))
+    # Datos del solicitante (los ve solo administración/producción para decidir prioridades).
+    company: Mapped[str | None] = mapped_column(String(160))
+    job_title: Mapped[str | None] = mapped_column(String(120))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -429,3 +433,107 @@ class IntegrationDelivery(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+# ---------------------------------------------------------------- solicitudes de impresión
+
+class RequestPriority(str, enum.Enum):
+    low = "low"
+    normal = "normal"
+    high = "high"
+    urgent = "urgent"
+
+
+class RequestStatus(str, enum.Enum):
+    received = "received"            # enviada, aún sin revisar
+    reviewing = "reviewing"          # producción la está evaluando
+    approved = "approved"            # aceptada, pendiente de entrar en cola
+    queued = "queued"                # en cola de impresión
+    printing = "printing"
+    post_processing = "post_processing"
+    ready = "ready"                  # lista para entregar
+    delivered = "delivered"
+    rejected = "rejected"
+    cancelled = "cancelled"
+
+
+REQUEST_NUMBER_SEQ = Sequence("print_request_number_seq", start=1)
+
+
+class PrintRequest(Base):
+    """Pedido de un solicitante. `internal_priority` e `internal_notes` nunca se envían
+    al solicitante: son la decisión privada de producción."""
+
+    __tablename__ = "print_requests"
+    __table_args__ = (
+        CheckConstraint("quantity between 1 and 10000", name="ck_request_quantity"),
+        CheckConstraint("progress_pct between 0 and 100", name="ck_request_progress"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    number: Mapped[int] = mapped_column(Integer, REQUEST_NUMBER_SEQ, server_default=REQUEST_NUMBER_SEQ.next_value(),
+                                        unique=True, index=True)
+    requester_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str | None] = mapped_column(Text)
+    width_mm: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))
+    depth_mm: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))
+    height_mm: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))
+    color: Mapped[str] = mapped_column(String(80))
+    material: Mapped[str | None] = mapped_column(String(40))
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    priority: Mapped[RequestPriority] = mapped_column(_enum(RequestPriority, "request_priority"),
+                                                      default=RequestPriority.normal)
+    needed_by: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[RequestStatus] = mapped_column(_enum(RequestStatus, "request_status"),
+                                                  default=RequestStatus.received, index=True)
+    progress_pct: Mapped[int] = mapped_column(Integer, default=0)  # avance informado al imprimir
+    status_note: Mapped[str | None] = mapped_column(String(500))     # visible para el solicitante
+    internal_priority: Mapped[int] = mapped_column(Integer, default=0)
+    internal_notes: Mapped[str | None] = mapped_column(Text)
+    printer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("printers.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+    requester: Mapped[User] = relationship()
+    printer: Mapped[Printer | None] = relationship()
+    files: Mapped[list[PrintRequestFile]] = relationship(
+        back_populates="request", order_by="PrintRequestFile.created_at", cascade="all, delete-orphan")
+    events: Mapped[list[PrintRequestEvent]] = relationship(
+        back_populates="request", order_by="PrintRequestEvent.at", cascade="all, delete-orphan")
+
+
+class PrintRequestFile(Base):
+    """Imagen o modelo adjunto. Se guarda en la base para que el despliegue no dependa
+    de un disco local (funciones sin servidor) y viaje con las copias de seguridad."""
+
+    __tablename__ = "print_request_files"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("print_requests.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(16))        # image | model | document
+    content_type: Mapped[str] = mapped_column(String(80))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    request: Mapped[PrintRequest] = relationship(back_populates="files")
+
+
+class PrintRequestEvent(Base):
+    """Historial de fases que ve el solicitante."""
+
+    __tablename__ = "print_request_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("print_requests.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    status: Mapped[RequestStatus] = mapped_column(_enum(RequestStatus, "request_status"))
+    note: Mapped[str | None] = mapped_column(String(500))
+    by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+
+    request: Mapped[PrintRequest] = relationship(back_populates="events")

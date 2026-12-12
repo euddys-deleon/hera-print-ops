@@ -246,3 +246,23 @@ dialog::backdrop { background: rgb(10 3 16 / 0.7); backdrop-filter: blur(3px); a
   .btn:hover, .btn-primary:hover, .lift:hover, .lift:hover img, .brand-mark:hover { transform: none !important; }
   .spinner { animation-duration: 2s; }
 }
+
+/* ---------- Solicitudes: avance en capas ---------- */
+.layer-on {
+  background: linear-gradient(90deg, var(--color-accent-deep), var(--color-accent));
+  animation: layer-in 420ms cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes layer-in {
+  from { transform: scaleX(0); opacity: 0; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+.phase-now { animation: phase-pulse 1.8s ease-in-out infinite; }
+@keyframes phase-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(255 79 180 / .0); }
+  50% { box-shadow: 0 0 10px 1px rgb(255 79 180 / .55); }
+}
+.drop-zone { transition: border-color .2s, background-color .2s; }
+.drop-zone[data-over="true"] { border-color: var(--color-accent); background: rgb(255 79 180 / .06); }
+@media (prefers-reduced-motion: reduce) {
+  .layer-on, .phase-now { animation: none; }
+}

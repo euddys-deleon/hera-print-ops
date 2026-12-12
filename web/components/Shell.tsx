@@ -12,16 +12,21 @@ const SessionCtx = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionCtx);
 export const can = (s: Session | null, perm: string) => !!s?.permissions.includes(perm);
 
-const LIVE = [
-  { href: "/", label: "Panel" },
-  { href: "/impresoras", label: "Impresoras" },
-  { href: "/inventario", label: "Inventario" },
+// Cada sección aparece solo si el rol tiene el permiso que la API exige.
+const LIVE: { href: string; label: string; perm: string | string[] }[] = [
+  { href: "/", label: "Panel", perm: "dashboard:view" },
+  { href: "/cola", label: "Cola de producción", perm: ["requests:work", "requests:manage"] },
+  { href: "/solicitudes", label: "Mis solicitudes", perm: "requests:create" },
+  { href: "/impresoras", label: "Impresoras", perm: "printers:view" },
+  { href: "/inventario", label: "Inventario", perm: "inventory:view" },
+  { href: "/integraciones", label: "Integraciones", perm: "integrations:manage" },
+  { href: "/usuarios", label: "Usuarios", perm: "users:manage" },
 ];
+const allowed = (s: Session | null, perm: string | string[]) =>
+  (Array.isArray(perm) ? perm : [perm]).some((p) => can(s, p));
 
 // Secciones que aún no existen: se nombran con su fase, sin enlaces que no lleven a nada.
 const UPCOMING: [string, number][] = [
-  ["Cola de producción", 2],
-  ["Solicitudes", 2],
   ["Proyectos", 2],
   ["Costos", 2],
   ["Impresora láser", 5],
@@ -45,6 +50,12 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       });
   }, [router]);
 
+  // Quien solo pide impresiones entra directo a sus solicitudes.
+  const home = session && !can(session, "dashboard:view") ? "/solicitudes" : "/";
+  useEffect(() => {
+    if (session && path === "/" && home !== "/") router.replace(home);
+  }, [session, path, home, router]);
+
   async function logout() {
     await api("/auth/logout", { method: "POST" }).catch(() => undefined);
     router.replace("/acceso");
@@ -65,16 +76,13 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     <SessionCtx.Provider value={session}>
       <div className="min-h-dvh md:grid md:grid-cols-[13.5rem_1fr]">
         <aside className="border-b border-plum-700 bg-plum-950 md:sticky md:top-0 md:h-dvh md:border-r md:border-b-0">
-          <Link href="/" className="flex items-center justify-between px-5 pt-5 pb-4 md:block" aria-label="HERA, ir al panel">
+          <Link href={home} className="flex items-center justify-between px-5 pt-5 pb-4 md:block" aria-label="HERA, ir al inicio">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/marca/hera-logo.png" alt="HERA" width={170} height={64} className="brand-mark w-32 md:w-40" />
             <p className="text-xs text-plum-400 md:mt-2">Impresión 3D de SIRYNIX</p>
           </Link>
           <nav aria-label="Secciones" className="flex gap-1 overflow-x-auto px-3 pb-3 md:block md:space-y-0.5">
-            {[...LIVE,
-              ...(can(session, "integrations:manage") ? [{ href: "/integraciones", label: "Integraciones" }] : []),
-              ...(can(session, "users:manage") ? [{ href: "/usuarios", label: "Usuarios" }] : []),
-            ].map((l) => {
+            {LIVE.filter((l) => allowed(session, l.perm)).map((l) => {
               const active = l.href === "/" ? path === "/" : path.startsWith(l.href);
               return (
                 <Link
@@ -89,8 +97,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 </Link>
               );
             })}
+            <button onClick={logout} className="shrink-0 rounded-[4px] px-3 py-2 text-[0.95rem] text-plum-400 hover:text-pla md:hidden">
+              Salir
+            </button>
           </nav>
-          <div className="hidden px-6 pt-4 md:block">
+          {can(session, "dashboard:view") && <div className="hidden px-6 pt-4 md:block">
             <p className="text-xs text-plum-500">En construcción</p>
             <ul className="mt-2 space-y-1.5 text-sm text-plum-500">
               {UPCOMING.map(([name, phase]) => (
@@ -100,7 +111,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 </li>
               ))}
             </ul>
-          </div>
+          </div>}
           <div className="hidden border-t border-plum-800 px-6 py-4 md:absolute md:inset-x-0 md:bottom-0 md:block">
             <p className="truncate text-sm">{session.user.full_name}</p>
             <div className="mt-1 flex gap-4">

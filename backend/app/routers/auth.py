@@ -18,6 +18,7 @@ from ..schemas import (
     PasswordReset,
     RecoveryIn,
     RecoveryRequestOut,
+    RegisterIn,
     SessionOut,
     UserCreate,
     UserOut,
@@ -85,7 +86,6 @@ def _find_login_user(db: Session, ident: str) -> User | None:
 @router.post("/login", response_model=SessionOut)
 def login(body: LoginIn, request: Request, response: Response, bearer: bool = False,
           db: Session = Depends(get_db)):
-    settings = get_settings()
     ip = request.client.host if request.client else "?"
     ident = body.email.strip().lower()
     key = f"{ip}|{ident}"
@@ -102,7 +102,11 @@ def login(body: LoginIn, request: Request, response: Response, bearer: bool = Fa
         db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Credenciales incorrectas")
     limiter.reset(key)
+    return _start_session(db, user, ip, response, bearer, key)
 
+
+def _start_session(db: Session, user: User, ip: str, response: Response, bearer: bool, key: str) -> SessionOut:
+    settings = get_settings()
     token = new_token()
     sess = UserSession(user_id=user.id, token_hash=token_digest(token), csrf_token=new_token(),
                        expires_at=datetime.now(UTC) + timedelta(hours=settings.session_hours))
@@ -120,6 +124,40 @@ def login(body: LoginIn, request: Request, response: Response, bearer: bool = Fa
     response.set_cookie(settings.csrf_cookie_name, sess.csrf_token, max_age=max_age, httponly=False,
                         secure=settings.cookie_secure, samesite="strict", path="/")
     return _session_out(user, sess, token if bearer else None)
+
+
+register_limiter = LoginRateLimiter(5, 3600)
+
+
+@router.post("/register", response_model=SessionOut, status_code=201)
+def register(body: RegisterIn, request: Request, response: Response, bearer: bool = False,
+             db: Session = Depends(get_db)):
+    """Alta abierta de solicitantes. Solo crea el rol «Solicitante»: pedir impresiones y
+    seguir las propias; sin acceso a impresoras, inventario ni panel."""
+    if not get_settings().allow_self_registration:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "El registro está cerrado. Pida una cuenta a la administración")
+    ip = request.client.host if request.client else "?"
+    recent = db.scalar(select(func.count()).select_from(AuditLog).where(
+        AuditLog.action == "auth.registered", AuditLog.data["ip"].as_string() == ip,
+        AuditLog.at > datetime.now(UTC) - timedelta(hours=1)))
+    if register_limiter.blocked(ip) or (recent or 0) >= 5:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Demasiados registros desde esta red. Espere una hora.")
+    register_limiter.fail(ip)
+    email = str(body.email).strip().lower()
+    if db.scalar(select(User.id).where(User.email == email)) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Ya existe una cuenta con ese correo. Use «¿Olvidaste tu contraseña?»")
+    user = User(email=email, full_name=body.full_name, password_hash=hash_password(body.password),
+                role=Role.requester, company=body.company, job_title=body.job_title, department=body.department)
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Ya existe una cuenta con ese correo") from None
+    audit.record(db, actor=None, action="auth.registered", entity_type="user", entity_id=user.id,
+                 summary=f"Registro de solicitante {email} ({body.company})", data={"ip": ip})
+    response.status_code = status.HTTP_201_CREATED
+    return _start_session(db, user, ip, response, bearer, f"{ip}|{email}")
 
 
 RECOVERY_MSG = ("Si la cuenta existe y está activa, la administración recibió la solicitud. "
@@ -248,7 +286,7 @@ def update_user(user_id: uuid.UUID, body: UserUpdate, actor: Actor = Depends(MAN
         parts.append(f"rol {ROLE_LABEL[Role(before['role'])]} → {ROLE_LABEL[ch['role']]}")
     if "is_active" in ch and ch["is_active"] != before["is_active"]:
         parts.append("activado" if ch["is_active"] else "desactivado")
-    if {"full_name", "department"} & ch.keys():
+    if {"full_name", "department", "company", "job_title"} & ch.keys():
         parts.append("datos actualizados")
     audit.record(db, actor=actor, action="user.update", entity_type="user", entity_id=u.id,
                  summary=f"Usuario {u.email}: {', '.join(parts) or 'sin cambios'}"
@@ -284,7 +322,7 @@ def revoke_sessions(user_id: uuid.UUID, actor: Actor = Depends(MANAGE_USERS), db
 def create_user(body: UserCreate, actor: Actor = Depends(MANAGE_USERS),
                 db: Session = Depends(get_db)):
     user = User(email=body.email.lower(), full_name=body.full_name, password_hash=hash_password(body.password),
-                role=body.role, department=body.department)
+                role=body.role, department=body.department, company=body.company, job_title=body.job_title)
     db.add(user)
     try:
         db.flush()

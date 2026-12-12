@@ -62,7 +62,8 @@ def test_solicitante_no_controla_impresoras_ni_inventario(client, login, pla):
         "brand": "X", "material_type_id": pla, "color_name": "Negro", "initial_net_weight_g": 1000,
         "purchase_price": 1000})
     assert r.status_code == 403
-    assert client.get("/api/dashboard", headers=h).status_code == 200
+    assert client.get("/api/dashboard", headers=h).status_code == 403
+    assert client.get("/api/requests", headers=h).status_code == 200
 
 
 def test_lectura_no_modifica(client, login, pla):
