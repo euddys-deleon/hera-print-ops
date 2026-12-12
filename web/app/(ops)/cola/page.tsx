@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { dims, LayerGauge, PRIORITY_LABEL, PRIORITY_TONE, StatusBadge } from "@/components/RequestBits";
+import { dims, LayerGauge, PRIORITY_LABEL, PRIORITY_TONE, processText, StatusBadge } from "@/components/RequestBits";
 import { can, useSession } from "@/components/Shell";
 import { Notice } from "@/components/ui";
 import { api } from "@/lib/api";
-import { when } from "@/lib/format";
+import { rd, when } from "@/lib/format";
 import type { PrintRequest, RequestStatus } from "@/lib/types";
 
 const GROUPS: { title: string; hint: string; match: RequestStatus[] }[] = [
@@ -19,16 +20,21 @@ const GROUPS: { title: string; hint: string; match: RequestStatus[] }[] = [
 export default function Queue() {
   const session = useSession();
   const manage = can(session, "requests:manage");
+  const params = useSearchParams();
+  const proc = params.get("proceso") === "laser" ? "laser" : params.get("proceso") === "3d" ? "print_3d" : null;
   const [rows, setRows] = useState<PrintRequest[] | null>(null);
   const [closed, setClosed] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const load = () => api<PrintRequest[]>(`/requests/queue${closed ? "?include_closed=true" : ""}`).then(setRows).catch((e) => setError(e.message));
+    const q = new URLSearchParams();
+    if (closed) q.set("include_closed", "true");
+    if (proc) q.set("process", proc);
+    const load = () => api<PrintRequest[]>(`/requests/queue?${q}`).then(setRows).catch((e) => setError(e.message));
     load();
     const t = setInterval(load, 30_000);
     return () => clearInterval(t);
-  }, [closed]);
+  }, [closed, proc]);
 
   if (!can(session, "requests:work") && !manage) return <Notice kind="error">La cola solo la ve el equipo de producción.</Notice>;
 
@@ -38,7 +44,7 @@ export default function Queue() {
     <div className="max-w-6xl">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="h-cond text-4xl">Cola de producción</h1>
+          <h1 className="h-cond text-4xl">{proc === "laser" ? "Trabajos de láser" : "Cola de producción"}</h1>
           <p className="mt-1 max-w-2xl text-pla-dim">
             Todas las solicitudes en el orden real de trabajo.
             {manage ? " La prioridad interna y los datos de empresa y puesto solo los ve producción." : ""}
@@ -49,6 +55,13 @@ export default function Queue() {
           Mostrar cerradas
         </label>
       </header>
+
+      <nav className="mt-5 flex gap-2 text-sm" aria-label="Tipo de trabajo">
+        {([[null, "Todo", "/cola"], ["print_3d", "Impresión 3D", "/cola?proceso=3d"], ["laser", "Láser", "/cola?proceso=laser"]] as const).map(([v, t, href]) => (
+          <Link key={t} href={href} aria-current={proc === v ? "page" : undefined}
+            className={`rounded-[4px] border px-3 py-1.5 ${proc === v ? "border-accent text-pla" : "border-plum-700 text-pla-dim hover:text-pla"}`}>{t}</Link>
+        ))}
+      </nav>
 
       {error && <div className="mt-6"><Notice kind="error">{error}</Notice></div>}
       {!rows && !error && <p className="mt-8 text-pla-dim" aria-busy="true">Cargando la cola…</p>}
@@ -81,7 +94,7 @@ export default function Queue() {
                         {r.requester ? `${r.requester.full_name} · ${r.requester.job_title ?? "sin puesto"}, ${r.requester.company ?? "sin empresa"}` : r.requester_name}
                       </p>
                       <p className="mt-0.5 text-xs text-plum-400">
-                        {r.quantity} u. · {r.color}{dims(r) ? ` · ${dims(r)}` : ""} · {r.files.length} archivo{r.files.length === 1 ? "" : "s"} · {when(r.created_at)}
+                        {processText(r)} · {r.quantity} u. · {r.color}{dims(r) ? ` · ${dims(r)}` : ""} · {r.files.length} archivo{r.files.length === 1 ? "" : "s"} · {when(r.created_at)}
                       </p>
                     </div>
                     <div className="flex flex-col items-end gap-1 text-right">
@@ -91,6 +104,7 @@ export default function Queue() {
                         <span className="text-xs text-accent">Interna {r.internal_priority > 0 ? "+" : ""}{r.internal_priority}</span>
                       ) : null}
                       {r.ahead != null && <span className="text-xs text-plum-400">{r.ahead} antes</span>}
+                      {r.cost?.estimated.total && <span className="text-xs text-pla-dim">Est. {rd(r.cost.estimated.total)}</span>}
                     </div>
                   </Link>
                 </li>

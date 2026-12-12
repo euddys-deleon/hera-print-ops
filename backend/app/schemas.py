@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from .models import (
     Capability,
@@ -18,7 +18,11 @@ from .models import (
     MovementKind,
     OperationalStatus,
     PrinterKind,
+    LaserOperation,
+    MaintenanceKind,
+    ProjectStatus,
     RequestPriority,
+    RequestProcess,
     RequestStatus,
     ReservationStatus,
     Role,
@@ -489,6 +493,16 @@ class RequestCreate(BaseModel):
     quantity: int = Field(ge=1, le=10000)
     priority: RequestPriority = RequestPriority.normal
     needed_by: date | None = None
+    process: RequestProcess = RequestProcess.print_3d
+    laser_operation: LaserOperation | None = None
+
+    @model_validator(mode="after")
+    def _laser(self):
+        if self.process == RequestProcess.laser and self.laser_operation is None:
+            raise ValueError("Para láser indique si es corte, grabado o ambos")
+        if self.process != RequestProcess.laser:
+            self.laser_operation = None
+        return self
 
 
 class RequestFileOut(ORM):
@@ -540,8 +554,13 @@ class RequestOut(BaseModel):
     updated_at: datetime
     files: list[RequestFileOut]
     events: list[RequestEventOut]
+    process: RequestProcess = RequestProcess.print_3d
+    laser_operation: LaserOperation | None = None
+    project_id: uuid.UUID | None = None
+    project_name: str | None = None
     requester_name: str | None = None
     # Solo con permiso de gestión:
+    cost: CostOut | None = None
     requester: RequesterOut | None = None
     internal_priority: int | None = None
     internal_notes: str | None = None
@@ -561,3 +580,133 @@ class RequestProgress(BaseModel):
 class RequestInternal(BaseModel):
     internal_priority: int | None = Field(default=None, ge=-100, le=100)
     internal_notes: str | None = Field(default=None, max_length=4000)
+
+
+# ---------------------------------------------------------------- costos
+
+Hours = Annotated[Decimal, Field(ge=0, le=10000, max_digits=7, decimal_places=2)]
+Grams = Annotated[Decimal, Field(ge=0, le=1000000, max_digits=8, decimal_places=1)]
+
+
+class CostSettingsIO(ORM):
+    machine_hour_rate: Annotated[Decimal, Field(ge=0, le=100000, decimal_places=2)]
+    laser_hour_rate: Annotated[Decimal, Field(ge=0, le=100000, decimal_places=2)]
+    labor_hour_rate: Annotated[Decimal, Field(ge=0, le=100000, decimal_places=2)]
+    overhead_pct: Annotated[Decimal, Field(ge=0, le=500, decimal_places=2)]
+
+
+class CostBreakdown(BaseModel):
+    grams: Decimal | None
+    machine_hours: Decimal | None
+    labor_hours: Decimal | None
+    material: Decimal | None
+    machine: Decimal | None
+    labor: Decimal | None
+    overhead: Decimal | None
+    total: Decimal | None
+    missing: list[str]          # datos que faltan para un total completo
+
+
+class CostOut(BaseModel):
+    cost_per_gram: Decimal | None
+    cost_per_gram_source: str | None
+    cost_spool_id: uuid.UUID | None
+    estimated: CostBreakdown
+    actual: CostBreakdown
+
+
+class RequestCostIn(BaseModel):
+    cost_spool_id: uuid.UUID | None = None
+    est_grams: Grams | None = None
+    est_machine_hours: Hours | None = None
+    est_labor_hours: Hours | None = None
+    actual_grams: Grams | None = None
+    actual_machine_hours: Hours | None = None
+    actual_labor_hours: Hours | None = None
+
+
+# ---------------------------------------------------------------- proyectos
+
+class ProjectIn(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    client: str | None = Field(default=None, max_length=160)
+    description: str | None = Field(default=None, max_length=4000)
+    due_date: date | None = None
+    status: ProjectStatus = ProjectStatus.active
+
+
+class ProjectOut(ORM):
+    id: uuid.UUID
+    name: str
+    client: str | None
+    description: str | None
+    status: ProjectStatus
+    due_date: date | None
+    created_at: datetime
+    requests_total: int = 0
+    requests_open: int = 0
+    progress_pct: int | None = None
+    est_total: Decimal | None = None
+    est_incomplete: bool = False
+
+
+class RequestProjectIn(BaseModel):
+    project_id: uuid.UUID | None
+
+
+# ---------------------------------------------------------------- mantenimiento
+
+class MaintenanceTaskIn(BaseModel):
+    printer_id: uuid.UUID
+    name: str = Field(min_length=2, max_length=120)
+    instructions: str | None = Field(default=None, max_length=4000)
+    interval_days: int = Field(ge=1, le=3650)
+
+
+class MaintenanceTaskUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    instructions: str | None = Field(default=None, max_length=4000)
+    interval_days: int | None = Field(default=None, ge=1, le=3650)
+    is_active: bool | None = None
+
+
+class MaintenanceTaskOut(BaseModel):
+    id: uuid.UUID
+    printer_id: uuid.UUID
+    printer_name: str
+    name: str
+    instructions: str | None
+    interval_days: int
+    is_active: bool
+    last_done_at: datetime | None
+    due_at: datetime
+    days_left: int
+    state: str            # ok | soon | overdue
+
+
+class MaintenanceLogIn(BaseModel):
+    printer_id: uuid.UUID
+    task_id: uuid.UUID | None = None
+    kind: MaintenanceKind = MaintenanceKind.preventive
+    summary: str = Field(min_length=2, max_length=200)
+    notes: str | None = Field(default=None, max_length=4000)
+    cost: Annotated[Decimal, Field(ge=0, le=10000000, decimal_places=2)] | None = None
+    downtime_hours: Hours | None = None
+    done_at: datetime | None = None
+
+
+class MaintenanceLogOut(BaseModel):
+    id: uuid.UUID
+    printer_id: uuid.UUID
+    printer_name: str
+    task_id: uuid.UUID | None
+    task_name: str | None
+    kind: MaintenanceKind
+    done_at: datetime
+    summary: str
+    notes: str | None
+    cost: Decimal | None
+    downtime_hours: Decimal | None
+    by: str
+
+RequestOut.model_rebuild()

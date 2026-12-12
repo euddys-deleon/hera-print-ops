@@ -21,8 +21,19 @@ from sqlalchemy.orm import Session, selectinload
 from ..config import get_settings
 from ..db import get_db
 from ..deps import Actor, get_actor, require
-from ..models import Printer, PrintRequest, PrintRequestEvent, PrintRequestFile, RequestStatus
+from ..models import (
+    Printer,
+    PrintRequest,
+    PrintRequestEvent,
+    PrintRequestFile,
+    Project,
+    RequestProcess,
+    RequestStatus,
+    Spool,
+)
 from ..schemas import (
+    CostSettingsIO,
+    RequestCostIn,
     RequesterOut,
     RequestCreate,
     RequestEventOut,
@@ -30,10 +41,11 @@ from ..schemas import (
     RequestInternal,
     RequestOut,
     RequestProgress,
+    RequestProjectIn,
     RequestStatusChange,
 )
 from ..security import Perm
-from ..services import audit
+from ..services import audit, costs
 
 router = APIRouter(prefix="/api/requests", tags=["requests"])
 
@@ -66,7 +78,7 @@ STATUS_LABEL = {S.received: "Recibida", S.reviewing: "En revisión", S.approved:
 # como archivo (nunca se muestra en el navegador), así un HTML o SVG disfrazado no se ejecuta.
 IMAGE_SIGNATURES = {"png": (b"\x89PNG\r\n\x1a\n", "image/png"), "jpg": (b"\xff\xd8\xff", "image/jpeg"),
                     "jpeg": (b"\xff\xd8\xff", "image/jpeg")}
-MODEL_EXT = {"stl", "3mf", "obj", "step", "stp", "gcode"}
+MODEL_EXT = {"stl", "3mf", "obj", "step", "stp", "gcode", "svg", "dxf"}  # siempre como descarga
 DOC_EXT = {"pdf"}
 
 
@@ -104,8 +116,9 @@ def ahead_of(db: Session, r: PrintRequest) -> int | None:
 _COMPUTE = object()
 
 
-def to_out(db: Session, r: PrintRequest, actor: Actor, *, ahead=_COMPUTE) -> RequestOut:
+def to_out(db: Session, r: PrintRequest, actor: Actor, *, ahead=_COMPUTE, cost_settings=None) -> RequestOut:
     manage = actor.can(Perm.REQUESTS_MANAGE)
+    see_costs = actor.can(Perm.COSTS_MANAGE)
     staff = manage or actor.can(Perm.REQUESTS_WORK)
     return RequestOut(
         id=r.id, number=r.number, code=code_of(r.number), title=r.title, description=r.description,
@@ -116,6 +129,10 @@ def to_out(db: Session, r: PrintRequest, actor: Actor, *, ahead=_COMPUTE) -> Req
         printer_name=r.printer.name if r.printer else None, created_at=r.created_at, updated_at=r.updated_at,
         files=[RequestFileOut.model_validate(f) for f in r.files],
         events=[RequestEventOut.model_validate(e) for e in r.events],
+        process=r.process, laser_operation=r.laser_operation,
+        project_id=r.project_id if staff else None,
+        project_name=r.project.name if staff and r.project else None,
+        cost=costs.cost_of(db, r, cost_settings) if see_costs else None,
         requester_name=r.requester.full_name if staff else None,
         requester=RequesterOut.model_validate(r.requester) if manage else None,
         internal_priority=r.internal_priority if manage else None,
@@ -123,10 +140,14 @@ def to_out(db: Session, r: PrintRequest, actor: Actor, *, ahead=_COMPUTE) -> Req
     )
 
 
+def _opts():
+    return (selectinload(PrintRequest.files), selectinload(PrintRequest.events),
+            selectinload(PrintRequest.requester), selectinload(PrintRequest.printer),
+            selectinload(PrintRequest.project), selectinload(PrintRequest.cost_spool))
+
+
 def _load(db: Session, request_id: uuid.UUID) -> PrintRequest:
-    r = db.scalar(select(PrintRequest).where(PrintRequest.id == request_id).options(
-        selectinload(PrintRequest.files), selectinload(PrintRequest.events),
-        selectinload(PrintRequest.requester), selectinload(PrintRequest.printer)))
+    r = db.scalar(select(PrintRequest).where(PrintRequest.id == request_id).options(*_opts()))
     if r is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Solicitud no encontrada")
     return r
@@ -174,22 +195,20 @@ def create_request(body: RequestCreate, actor: Actor = Depends(CREATE), db: Sess
 def my_requests(actor: Actor = Depends(get_actor), db: Session = Depends(get_db)):
     if not actor.can(Perm.REQUESTS_CREATE):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Permiso insuficiente")
-    rows = db.scalars(select(PrintRequest).where(PrintRequest.requester_id == actor.user.id).options(
-        selectinload(PrintRequest.files), selectinload(PrintRequest.events),
-        selectinload(PrintRequest.requester), selectinload(PrintRequest.printer))
-        .order_by(PrintRequest.created_at.desc())).all()
+    rows = db.scalars(select(PrintRequest).where(PrintRequest.requester_id == actor.user.id).options(*_opts())
+                      .order_by(PrintRequest.created_at.desc())).all()
     return [to_out(db, r, actor) for r in rows]
 
 
 @router.get("/queue", response_model=list[RequestOut])
-def queue(include_closed: bool = False, actor: Actor = Depends(STAFF), db: Session = Depends(get_db)):
-    """Cola de producción en el orden real de trabajo."""
-    stmt = select(PrintRequest).options(
-        selectinload(PrintRequest.files), selectinload(PrintRequest.events),
-        selectinload(PrintRequest.requester), selectinload(PrintRequest.printer))
+def queue(include_closed: bool = False, process: RequestProcess | None = None,
+          project_id: uuid.UUID | None = None, actor: Actor = Depends(STAFF), db: Session = Depends(get_db)):
+    """Cola de producción en el orden real de trabajo (posición calculada sobre toda la cola)."""
+    stmt = select(PrintRequest).options(*_opts())
     if not include_closed:
         stmt = stmt.where(PrintRequest.status.not_in(CLOSED))
     rows = db.scalars(stmt.order_by(*_order_key())).all()
+    cs = costs.settings(db) if actor.can(Perm.COSTS_MANAGE) else None
     # Posición calculada en memoria sobre la misma lista (evita una consulta por fila).
     in_prod = sum(1 for r in rows if r.status in (S.printing, S.post_processing))
     out, waiting_seen = [], 0
@@ -198,8 +217,31 @@ def queue(include_closed: bool = False, actor: Actor = Depends(STAFF), db: Sessi
         if r.status in WAITING:
             ahead = in_prod + waiting_seen
             waiting_seen += 1
-        out.append(to_out(db, r, actor, ahead=ahead))
+        if (process is None or r.process == process) and (project_id is None or r.project_id == project_id):
+            out.append(to_out(db, r, actor, ahead=ahead, cost_settings=cs))
     return out
+
+
+COSTS = require(Perm.COSTS_MANAGE, human_only=True)
+
+
+@router.get("/cost-settings", response_model=CostSettingsIO)
+def get_cost_settings(actor: Actor = Depends(COSTS), db: Session = Depends(get_db)):
+    s = costs.settings(db)
+    db.commit()
+    return CostSettingsIO.model_validate(s)
+
+
+@router.put("/cost-settings", response_model=CostSettingsIO)
+def put_cost_settings(body: CostSettingsIO, actor: Actor = Depends(COSTS), db: Session = Depends(get_db)):
+    s = costs.settings(db)
+    before = CostSettingsIO.model_validate(s).model_dump(mode="json")
+    for k, v in body.model_dump().items():
+        setattr(s, k, v)
+    audit.record(db, actor=actor, action="costs.settings", entity_type="cost_settings", entity_id=1,
+                 summary="Tarifas de costeo actualizadas", data={"before": before, "after": body.model_dump(mode="json")})
+    db.commit()
+    return CostSettingsIO.model_validate(s)
 
 
 @router.get("/{request_id}", response_model=RequestOut)
@@ -247,7 +289,7 @@ def _classify(filename: str, data: bytes) -> tuple[str, str]:
     if ext in MODEL_EXT:
         return "model", "application/octet-stream"
     raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-                        "Tipo no admitido. Use PNG, JPG, WEBP, PDF, STL, 3MF, OBJ, STEP o GCODE")
+                        "Tipo no admitido. Use PNG, JPG, WEBP, PDF, STL, 3MF, OBJ, STEP, GCODE, SVG o DXF")
 
 
 @router.post("/{request_id}/files", response_model=RequestFileOut, status_code=201)
@@ -381,4 +423,34 @@ def set_internal(request_id: uuid.UUID, body: RequestInternal, actor: Actor = De
     audit.record(db, actor=actor, action="request.internal", entity_type="print_request", entity_id=r.id,
                  summary=f"{code_of(r.number)}: datos internos actualizados", data={"fields": sorted(changes)})
     db.commit()
+    return to_out(db, _load(db, r.id), actor)
+
+
+@router.patch("/{request_id}/cost", response_model=RequestOut)
+def set_cost(request_id: uuid.UUID, body: RequestCostIn, actor: Actor = Depends(COSTS), db: Session = Depends(get_db)):
+    """Datos para el costeo: lo estimado al aprobar y lo real al terminar."""
+    r = _load(db, request_id)
+    changes = body.model_dump(exclude_unset=True)
+    if changes.get("cost_spool_id") is not None and db.get(Spool, changes["cost_spool_id"]) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Bobina no encontrada")
+    for k, v in changes.items():
+        setattr(r, k, v)
+    audit.record(db, actor=actor, action="request.cost", entity_type="print_request", entity_id=r.id,
+                 summary=f"{code_of(r.number)}: datos de costo actualizados", data={"fields": sorted(changes)})
+    db.commit()
+    db.expire_all()
+    return to_out(db, _load(db, r.id), actor)
+
+
+@router.patch("/{request_id}/project", response_model=RequestOut)
+def set_project(request_id: uuid.UUID, body: RequestProjectIn, actor: Actor = Depends(MANAGE),
+                db: Session = Depends(get_db)):
+    r = _load(db, request_id)
+    if body.project_id is not None and db.get(Project, body.project_id) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Proyecto no encontrado")
+    r.project_id = body.project_id
+    audit.record(db, actor=actor, action="request.project", entity_type="print_request", entity_id=r.id,
+                 summary=f"{code_of(r.number)}: proyecto {'asignado' if body.project_id else 'quitado'}")
+    db.commit()
+    db.expire_all()
     return to_out(db, _load(db, r.id), actor)

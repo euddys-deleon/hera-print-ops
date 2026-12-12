@@ -222,8 +222,59 @@ export interface PrintRequest {
   updated_at: string;
   files: RequestFile[];
   events: { at: string; status: RequestStatus; note: string | null }[];
+  process: "print_3d" | "laser";
+  laser_operation: "cut" | "engrave" | "both" | null;
+  project_id: string | null;
+  project_name: string | null;
+  cost: CostOut | null;
   requester_name: string | null;
   requester: { id: string; full_name: string; email: string; company: string | null; job_title: string | null; department: string | null } | null;
   internal_priority: number | null;
   internal_notes: string | null;
+}
+
+export interface CostBreakdown {
+  grams: string | null; machine_hours: string | null; labor_hours: string | null;
+  material: string | null; machine: string | null; labor: string | null; overhead: string | null; total: string | null;
+  missing: string[];
+}
+export interface CostOut {
+  cost_per_gram: string | null; cost_per_gram_source: string | null; cost_spool_id: string | null;
+  estimated: CostBreakdown; actual: CostBreakdown;
+}
+export interface CostSettings { machine_hour_rate: string; laser_hour_rate: string; labor_hour_rate: string; overhead_pct: string }
+
+export interface Project {
+  id: string; name: string; client: string | null; description: string | null; status: "active" | "closed";
+  due_date: string | null; created_at: string; requests_total: number; requests_open: number;
+  progress_pct: number | null; est_total: string | null; est_incomplete: boolean;
+}
+
+export interface MaintenanceTask {
+  id: string; printer_id: string; printer_name: string; name: string; instructions: string | null;
+  interval_days: number; is_active: boolean; last_done_at: string | null; due_at: string; days_left: number;
+  state: "ok" | "soon" | "overdue";
+}
+export interface MaintenanceLog {
+  id: string; printer_id: string; printer_name: string; task_id: string | null; task_name: string | null;
+  kind: "preventive" | "corrective"; done_at: string; summary: string; notes: string | null;
+  cost: string | null; downtime_hours: string | null; by: string;
+}
+
+export interface ReportSummary {
+  days: number;
+  since: string;
+  requests: {
+    created: number; delivered: number; rejected: number; cancelled: number; open: number; pieces_delivered: number;
+    avg_lead_days: number | null; on_time: number; with_due_date: number;
+    by_status: { status: RequestStatus; label: string; count: number }[];
+    by_process: Record<string, number>;
+    top_colors: { name: string; count: number }[];
+    top_materials: { name: string; count: number }[];
+  };
+  companies: { company: string; created: number; delivered: number; pieces: number }[] | null;
+  weekly: { week: string; created: number; delivered: number }[];
+  material_g: { consumption: number; loss: number; waste: number };
+  maintenance: { done: number; corrective: number; cost: number; downtime_hours: number; overdue: number; soon: number };
+  costs: { delivered_actual_total: number; with_actual: number; without_actual: number } | null;
 }

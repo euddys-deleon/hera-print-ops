@@ -4,13 +4,14 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  aheadText, bytes, dims, LayerGauge, PhaseTrack, PRIORITY_LABEL, PRIORITY_TONE, STATUS_LABEL, StatusBadge,
+  aheadText, bytes, dims, LayerGauge, PhaseTrack, PRIORITY_LABEL, PRIORITY_TONE, processText, STATUS_LABEL, StatusBadge,
 } from "@/components/RequestBits";
+import CostPanel from "@/components/CostPanel";
 import { can, useSession } from "@/components/Shell";
 import { Button, Field, inputCls, Modal, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
 import { when } from "@/lib/format";
-import type { Printer, PrintRequest, RequestStatus } from "@/lib/types";
+import type { Printer, PrintRequest, Project, RequestStatus } from "@/lib/types";
 
 const NEXT: Partial<Record<RequestStatus, RequestStatus[]>> = {
   received: ["reviewing", "approved", "rejected"],
@@ -93,13 +94,15 @@ export default function RequestDetail() {
             <h2 className="font-semibold">Lo que se pidió</h2>
             {r.description && <p className="mt-2 whitespace-pre-wrap text-pla-dim">{r.description}</p>}
             <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
+              <Item k="Tipo" v={processText(r)} />
               <Item k="Medidas" v={size ?? "Sin indicar"} />
               <Item k="Color" v={r.color} />
               <Item k="Material" v={r.material ?? "Lo decide el taller"} />
               <Item k="Cantidad" v={String(r.quantity)} />
               <Item k="Prioridad pedida" v={<span className={PRIORITY_TONE[r.priority]}>{PRIORITY_LABEL[r.priority]}</span>} />
               <Item k="Para" v={r.needed_by ? new Date(`${r.needed_by}T12:00`).toLocaleDateString("es-DO") : "Sin fecha"} />
-              {r.printer_name && <Item k="Impresora" v={r.printer_name} />}
+              {r.printer_name && <Item k={r.process === "laser" ? "Máquina" : "Impresora"} v={r.printer_name} />}
+              {r.project_name && <Item k="Proyecto" v={r.project_name} />}
             </dl>
           </section>
 
@@ -113,6 +116,7 @@ export default function RequestDetail() {
 
         <aside className="space-y-6">
           {staff && <StaffPanel r={r} onChange={setR} />}
+          {r.cost && <CostPanel r={r} onChange={setR} />}
           <section className="rounded-[6px] border border-plum-700 p-5">
             <h2 className="font-semibold">Historial</h2>
             <ol className="mt-3 space-y-3 border-l border-plum-700 pl-4">
@@ -175,7 +179,7 @@ function Files({ r, canAdd, canRemove, onChange }: { r: PrintRequest; canAdd: bo
           <>
             <Button onClick={() => input.current?.click()} disabled={busy}>{busy ? "Subiendo…" : "Añadir archivo"}</Button>
             <input ref={input} type="file" multiple className="sr-only" tabIndex={-1}
-              accept=".png,.jpg,.jpeg,.webp,.pdf,.stl,.3mf,.obj,.step,.stp,.gcode"
+              accept=".png,.jpg,.jpeg,.webp,.pdf,.stl,.3mf,.obj,.step,.stp,.gcode,.svg,.dxf"
               onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
           </>
         )}
@@ -216,9 +220,16 @@ function StaffPanel({ r, onChange }: { r: PrintRequest; onChange: (r: PrintReque
   const [draft, setDraft] = useState<number | null>(null);
   const progress = draft ?? r.progress_pct;
 
+  const [projects, setProjects] = useState<Project[]>([]);
   useEffect(() => {
     if (can(session, "printers:view")) api<Printer[]>("/printers").then(setPrinters).catch(() => setPrinters([]));
-  }, [session]);
+    if (can(session, "requests:manage")) api<Project[]>("/projects").then((p) => setProjects(p.filter((x) => x.status === "active" || x.id === r.project_id))).catch(() => setProjects([]));
+  }, [session, r.project_id]);
+
+  async function setProject(project_id: string | null) {
+    try { onChange(await api<PrintRequest>(`/requests/${r.id}/project`, { method: "PATCH", json: { project_id } })); }
+    catch (err) { setError(err instanceof Error ? err.message : "No se pudo asignar el proyecto"); }
+  }
 
   const options = (NEXT[r.status] ?? []).filter((s) => manage || !DECISION.has(s));
 
@@ -270,6 +281,14 @@ function StaffPanel({ r, onChange }: { r: PrintRequest; onChange: (r: PrintReque
             </Field>
             <Button type="submit">{saved ? "Guardado" : "Guardar"}</Button>
           </form>
+          {projects.length > 0 && (
+            <Field label="Proyecto" className="mt-4 border-t border-plum-800 pt-4">
+              <select value={r.project_id ?? ""} onChange={(e) => setProject(e.target.value || null)} className={inputCls}>
+                <option value="">Sin proyecto</option>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.client ? ` (${p.client})` : ""}</option>)}
+              </select>
+            </Field>
+          )}
         </section>
       )}
 
@@ -300,10 +319,10 @@ function StaffPanel({ r, onChange }: { r: PrintRequest; onChange: (r: PrintReque
       <Modal open={target != null} onClose={() => setTarget(null)} title={target ? ACTION[target] ?? "" : ""}>
         <form onSubmit={move} className="space-y-4">
           {target === "printing" && printers.length > 0 && (
-            <Field label="Impresora">
+            <Field label={r.process === "laser" ? "Máquina láser" : "Impresora"}>
               <select name="printer" className={inputCls} defaultValue="">
                 <option value="">Sin asignar</option>
-                {printers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                {printers.filter((p) => (r.process === "laser") === (p.kind === "laser")).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </Field>
           )}

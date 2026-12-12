@@ -457,6 +457,50 @@ class RequestStatus(str, enum.Enum):
     cancelled = "cancelled"
 
 
+class RequestProcess(str, enum.Enum):
+    print_3d = "print_3d"
+    laser = "laser"
+
+
+class LaserOperation(str, enum.Enum):
+    cut = "cut"
+    engrave = "engrave"
+    both = "both"
+
+
+class ProjectStatus(str, enum.Enum):
+    active = "active"
+    closed = "closed"
+
+
+class Project(Base):
+    """Agrupa solicitudes de un mismo encargo o cliente."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(160))
+    client: Mapped[str | None] = mapped_column(String(160))
+    description: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[ProjectStatus] = mapped_column(_enum(ProjectStatus, "project_status"), default=ProjectStatus.active)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CostSettings(Base):
+    """Tarifas para estimar costos (una sola fila, id=1)."""
+
+    __tablename__ = "cost_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    machine_hour_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)   # desgaste + energía por hora
+    laser_hour_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)
+    labor_hour_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)
+    overhead_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 REQUEST_NUMBER_SEQ = Sequence("print_request_number_seq", start=1)
 
 
@@ -492,11 +536,25 @@ class PrintRequest(Base):
     internal_priority: Mapped[int] = mapped_column(Integer, default=0)
     internal_notes: Mapped[str | None] = mapped_column(Text)
     printer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("printers.id"))
+    process: Mapped[RequestProcess] = mapped_column(_enum(RequestProcess, "request_process"),
+                                                    default=RequestProcess.print_3d, server_default="print_3d")
+    laser_operation: Mapped[LaserOperation | None] = mapped_column(_enum(LaserOperation, "laser_operation"))
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), index=True)
+    # Costeo (solo gestión). Lo estimado lo introduce producción; lo real se registra al terminar.
+    cost_spool_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("spools.id"))
+    est_grams: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
+    est_machine_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    est_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    actual_grams: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
+    actual_machine_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    actual_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                  onupdate=func.now())
 
     requester: Mapped[User] = relationship()
+    project: Mapped[Project | None] = relationship()
+    cost_spool: Mapped[Spool | None] = relationship()
     printer: Mapped[Printer | None] = relationship()
     files: Mapped[list[PrintRequestFile]] = relationship(
         back_populates="request", order_by="PrintRequestFile.created_at", cascade="all, delete-orphan")
@@ -537,3 +595,48 @@ class PrintRequestEvent(Base):
     by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
 
     request: Mapped[PrintRequest] = relationship(back_populates="events")
+
+
+# ---------------------------------------------------------------- mantenimiento
+
+class MaintenanceKind(str, enum.Enum):
+    preventive = "preventive"
+    corrective = "corrective"
+
+
+class MaintenanceTask(Base):
+    """Tarea periódica por máquina (p. ej. limpiar boquilla cada 30 días)."""
+
+    __tablename__ = "maintenance_tasks"
+    __table_args__ = (CheckConstraint("interval_days between 1 and 3650", name="ck_maint_interval"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    printer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("printers.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    instructions: Mapped[str | None] = mapped_column(Text)
+    interval_days: Mapped[int] = mapped_column(Integer)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    printer: Mapped[Printer] = relationship()
+
+
+class MaintenanceLog(Base):
+    """Registro de lo hecho. Si cumple una tarea, reinicia su plazo."""
+
+    __tablename__ = "maintenance_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    printer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("printers.id", ondelete="CASCADE"), index=True)
+    task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("maintenance_tasks.id", ondelete="SET NULL"), index=True)
+    kind: Mapped[MaintenanceKind] = mapped_column(_enum(MaintenanceKind, "maintenance_kind"))
+    done_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    summary: Mapped[str] = mapped_column(String(200))
+    notes: Mapped[str | None] = mapped_column(Text)
+    cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    downtime_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+
+    printer: Mapped[Printer] = relationship()
+    task: Mapped[MaintenanceTask | None] = relationship()
+    by_user: Mapped[User] = relationship()

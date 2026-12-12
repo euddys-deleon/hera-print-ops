@@ -63,6 +63,10 @@ class Perm:
     REQUESTS_CREATE = "requests:create"      # pedir impresiones y seguir las propias
     REQUESTS_WORK = "requests:work"          # ver la cola y avanzar fases de producción
     REQUESTS_MANAGE = "requests:manage"      # datos privados del solicitante, prioridad interna, aceptar/rechazar
+    COSTS_MANAGE = "costs:manage"            # tarifas y costos por solicitud (privado)
+    MAINTENANCE_LOG = "maintenance:log"      # registrar mantenimientos hechos
+    MAINTENANCE_MANAGE = "maintenance:manage"  # definir tareas periódicas
+    REPORTS_VIEW = "reports:view"
 
 
 _ALL = {v for k, v in vars(Perm).items() if not k.startswith("_")}
@@ -73,7 +77,7 @@ ROLE_PERMISSIONS: dict[Role, set[str]] = {
     Role.operator: {
         Perm.PRINTERS_VIEW, Perm.PRINTERS_CONTROL, Perm.PRINTERS_TEST,
         Perm.INVENTORY_VIEW, Perm.INVENTORY_MANAGE, Perm.DASHBOARD_VIEW,
-        Perm.REQUESTS_CREATE, Perm.REQUESTS_WORK,
+        Perm.REQUESTS_CREATE, Perm.REQUESTS_WORK, Perm.MAINTENANCE_LOG,
     },
     # Un solicitante no controla impresoras ni modifica inventario: solo pide y sigue lo suyo.
     Role.requester: {Perm.REQUESTS_CREATE},

@@ -2,7 +2,7 @@
 
 import PasswordInput from "@/components/PasswordInput";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, useContext, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { Session } from "@/lib/types";
@@ -16,23 +16,21 @@ export const can = (s: Session | null, perm: string) => !!s?.permissions.include
 const LIVE: { href: string; label: string; perm: string | string[] }[] = [
   { href: "/", label: "Panel", perm: "dashboard:view" },
   { href: "/cola", label: "Cola de producción", perm: ["requests:work", "requests:manage"] },
+  { href: "/cola?proceso=laser", label: "Láser", perm: ["requests:work", "requests:manage"] },
   { href: "/solicitudes", label: "Mis solicitudes", perm: "requests:create" },
+  { href: "/proyectos", label: "Proyectos", perm: "requests:manage" },
   { href: "/impresoras", label: "Impresoras", perm: "printers:view" },
+  { href: "/mantenimiento", label: "Mantenimiento", perm: "printers:view" },
   { href: "/inventario", label: "Inventario", perm: "inventory:view" },
+  { href: "/costos", label: "Costos", perm: "costs:manage" },
+  { href: "/informes", label: "Informes", perm: "reports:view" },
   { href: "/integraciones", label: "Integraciones", perm: "integrations:manage" },
   { href: "/usuarios", label: "Usuarios", perm: "users:manage" },
 ];
 const allowed = (s: Session | null, perm: string | string[]) =>
   (Array.isArray(perm) ? perm : [perm]).some((p) => can(s, p));
 
-// Secciones que aún no existen: se nombran con su fase, sin enlaces que no lleven a nada.
-const UPCOMING: [string, number][] = [
-  ["Proyectos", 2],
-  ["Costos", 2],
-  ["Impresora láser", 5],
-  ["Mantenimiento", 5],
-  ["Informes", 5],
-];
+
 
 export default function Shell({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -40,6 +38,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [pwOpen, setPwOpen] = useState(false);
   const router = useRouter();
   const path = usePathname();
+  const laserView = useSearchParams().get("proceso") === "laser";
 
   useEffect(() => {
     api<Session>("/auth/me")
@@ -83,7 +82,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           </Link>
           <nav aria-label="Secciones" className="flex gap-1 overflow-x-auto px-3 pb-3 md:block md:space-y-0.5">
             {LIVE.filter((l) => allowed(session, l.perm)).map((l) => {
-              const active = l.href === "/" ? path === "/" : path.startsWith(l.href);
+              const active = l.href === "/" ? path === "/"
+                : l.href === "/cola" ? path === "/cola" && !laserView
+                  : l.href.includes("proceso=laser") ? path === "/cola" && laserView
+                    : path.startsWith(l.href);
               return (
                 <Link
                   key={l.href}
@@ -101,17 +103,6 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               Salir
             </button>
           </nav>
-          {can(session, "dashboard:view") && <div className="hidden px-6 pt-4 md:block">
-            <p className="text-xs text-plum-500">En construcción</p>
-            <ul className="mt-2 space-y-1.5 text-sm text-plum-500">
-              {UPCOMING.map(([name, phase]) => (
-                <li key={name} className="flex justify-between">
-                  <span>{name}</span>
-                  <span className="text-xs">fase {phase}</span>
-                </li>
-              ))}
-            </ul>
-          </div>}
           <div className="hidden border-t border-plum-800 px-6 py-4 md:absolute md:inset-x-0 md:bottom-0 md:block">
             <p className="truncate text-sm">{session.user.full_name}</p>
             <div className="mt-1 flex gap-4">

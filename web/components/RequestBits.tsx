@@ -105,3 +105,10 @@ export function dims(r: Pick<PrintRequest, "width_mm" | "depth_mm" | "height_mm"
 }
 
 export const bytes = (n: number) => (n < 1_000_000 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1_000_000).toFixed(1)} MB`);
+
+export const PROCESS_LABEL = { print_3d: "Impresión 3D", laser: "Láser" } as const;
+export const LASER_LABEL = { cut: "corte", engrave: "grabado", both: "corte y grabado" } as const;
+
+export function processText(r: Pick<PrintRequest, "process" | "laser_operation">): string {
+  return r.process === "laser" ? `Láser · ${LASER_LABEL[r.laser_operation ?? "engrave"]}` : "Impresión 3D";
+}

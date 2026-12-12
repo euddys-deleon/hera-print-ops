@@ -9,7 +9,7 @@ from sqlalchemy import text
 from .config import get_settings
 from .db import SessionLocal
 from .mcp_server import build_mcp
-from .routers import auth, dashboard, integrations, inventory, printers, requests
+from .routers import auth, dashboard, integrations, inventory, maintenance, printers, projects, reports, requests
 
 
 def create_app() -> FastAPI:
@@ -61,7 +61,7 @@ def create_app() -> FastAPI:
         return {"status": "ok", "db": "ok"}
 
     for r in (auth.router, auth.users_router, printers.router, inventory.router, dashboard.router,
-              integrations.router, requests.router):
+              integrations.router, requests.router, projects.router, maintenance.router, reports.router):
         app.include_router(r)
 
     # Servidor MCP (Streamable HTTP) en /mcp y metadatos OAuth de recurso protegido.
