@@ -45,3 +45,10 @@
 ## ADR-0008 — Fotos reales de los equipos
 - **Decisión:** las tarjetas usan fotos recortadas de los modelos que entregó el responsable (Adventurer 5M Pro, Creator 5 Pro, AlgoLaser Alpha MK2) con una capa SVG dentro del área de trabajo. La animación solo corre con estado `printing` informado por la máquina; la pieza crece con el avance real y las capas usan el color de las bobinas asignadas a cada canal. Sin foto, se usa el dibujo vectorial.
 - **Nota:** el láser usa conector manual, así que su animación se activará cuando la Fase 5 registre trabajos manuales "en curso" o se verifique su conexión GRBL por red.
+
+## ADR-0009 — Sincronización de solicitudes con herramientas externas
+- **Contexto:** el responsable pidió que HERA consulte cada cierto tiempo las solicitudes de impresión 3D de una herramienta conectada por API y que esa herramienta refleje el estado de HERA.
+- **Decisión:** conector genérico configurable sobre las conexiones API REST (ruta de lista, campos por ruta con puntos, filtro de 3D, tablas de estados de entrada y salida, plantilla de envío). HERA es la fuente de verdad de las fases; desde fuera solo se acepta cancelar lo que aún espera. Envío inmediato tras cada cambio más reintentos periódicos (patrón de bandeja de salida con `push_pending`).
+- **Programación:** endpoint `POST /api/sync/run` protegido por token. En la nube gratuita se dispara con `pg_cron` + `pg_net` de Supabase cada minuto (las tareas programadas de Vercel en el plan gratuito no sirven para intervalos cortos); en el servidor propio, con cron del sistema.
+- **Coste:** ~1 440 invocaciones diarias de la API en Vercel (dentro del plan gratuito); sin coste en Supabase.
+- **Estado:** implementado; falta conocer la herramienta real para dejarla configurada.

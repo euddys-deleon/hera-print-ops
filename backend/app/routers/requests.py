@@ -14,7 +14,7 @@ import hashlib
 import re
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -29,11 +29,13 @@ from ..models import (
     Project,
     RequestProcess,
     RequestStatus,
+    RequestSyncLink,
     Spool,
 )
 from ..schemas import (
     CostSettingsIO,
     RequestCostIn,
+    ExternalRefOut,
     RequesterOut,
     RequestCreate,
     RequestEventOut,
@@ -46,6 +48,7 @@ from ..schemas import (
 )
 from ..security import Perm
 from ..services import audit, costs
+from ..services import request_sync as rs
 
 router = APIRouter(prefix="/api/requests", tags=["requests"])
 
@@ -246,11 +249,27 @@ def put_cost_settings(body: CostSettingsIO, actor: Actor = Depends(COSTS), db: S
 
 @router.get("/{request_id}", response_model=RequestOut)
 def get_request(request_id: uuid.UUID, actor: Actor = Depends(get_actor), db: Session = Depends(get_db)):
-    return to_out(db, _visible(db, request_id, actor), actor)
+    out = to_out(db, _visible(db, request_id, actor), actor)
+    if actor.can(Perm.REQUESTS_MANAGE):
+        link = db.scalar(select(RequestSyncLink).where(RequestSyncLink.request_id == request_id))
+        if link is not None:
+            out.external = ExternalRefOut(integration_name=link.integration.name, external_id=link.external_id,
+                                          external_requester=link.external_requester,
+                                          push_pending=link.push_pending, last_error=link.last_error)
+    return out
+
+
+def _sync(db: Session, request: Request, bg: BackgroundTasks, request_id: uuid.UUID) -> None:
+    """Si la solicitud viene de una herramienta conectada, deja su estado pendiente de envío
+    y lo intenta enviar al terminar la respuesta (si falla, lo reintenta el programador)."""
+    if rs.mark_changed(db, request_id):
+        rs.transport.value = getattr(request.app.state, "outbound_transport", None)
+        bg.add_task(rs.push_request_now, request_id)
 
 
 @router.post("/{request_id}/cancel", response_model=RequestOut)
-def cancel_request(request_id: uuid.UUID, actor: Actor = Depends(CREATE), db: Session = Depends(get_db)):
+def cancel_request(request_id: uuid.UUID, request: Request, bg: BackgroundTasks, actor: Actor = Depends(CREATE),
+                   db: Session = Depends(get_db)):
     r = _load(db, request_id)
     if r.requester_id != actor.user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Solicitud no encontrada")
@@ -262,6 +281,7 @@ def cancel_request(request_id: uuid.UUID, actor: Actor = Depends(CREATE), db: Se
                              by_user_id=actor.user.id))
     audit.record(db, actor=actor, action="request.cancel", entity_type="print_request", entity_id=r.id,
                  summary=f"Solicitud {code_of(r.number)} cancelada por el solicitante")
+    _sync(db, request, bg, r.id)
     db.commit()
     return to_out(db, _load(db, r.id), actor)
 
@@ -363,8 +383,8 @@ def delete_file(request_id: uuid.UUID, file_id: uuid.UUID, actor: Actor = Depend
 # ---------------------------------------------------------------- producción
 
 @router.post("/{request_id}/status", response_model=RequestOut)
-def change_status(request_id: uuid.UUID, body: RequestStatusChange, actor: Actor = Depends(STAFF),
-                  db: Session = Depends(get_db)):
+def change_status(request_id: uuid.UUID, body: RequestStatusChange, request: Request, bg: BackgroundTasks,
+                  actor: Actor = Depends(STAFF), db: Session = Depends(get_db)):
     r = _load(db, request_id)
     if body.status not in TRANSITIONS.get(r.status, set()):
         raise HTTPException(status.HTTP_409_CONFLICT,
@@ -392,13 +412,14 @@ def change_status(request_id: uuid.UUID, body: RequestStatusChange, actor: Actor
     audit.record(db, actor=actor, action="request.status", entity_type="print_request", entity_id=r.id,
                  summary=f"{code_of(r.number)}: {STATUS_LABEL[before]} → {STATUS_LABEL[body.status]}",
                  data={"from": before.value, "to": body.status.value})
+    _sync(db, request, bg, r.id)
     db.commit()
     return to_out(db, _load(db, r.id), actor)
 
 
 @router.post("/{request_id}/progress", response_model=RequestOut)
-def set_progress(request_id: uuid.UUID, body: RequestProgress, actor: Actor = Depends(STAFF),
-                 db: Session = Depends(get_db)):
+def set_progress(request_id: uuid.UUID, body: RequestProgress, request: Request, bg: BackgroundTasks,
+                 actor: Actor = Depends(STAFF), db: Session = Depends(get_db)):
     """Avance de la impresión que informa el taller (no se lee de la impresora)."""
     r = _load(db, request_id)
     if r.status != S.printing:
@@ -406,6 +427,7 @@ def set_progress(request_id: uuid.UUID, body: RequestProgress, actor: Actor = De
     r.progress_pct = body.progress_pct
     audit.record(db, actor=actor, action="request.progress", entity_type="print_request", entity_id=r.id,
                  summary=f"{code_of(r.number)}: avance {body.progress_pct}%")
+    _sync(db, request, bg, r.id)
     db.commit()
     return to_out(db, _load(db, r.id), actor)
 

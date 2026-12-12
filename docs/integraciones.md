@@ -67,7 +67,35 @@ assert hmac.compare_digest(esperado, firma)
 ```
 Un webhook caído nunca revierte la operación de inventario; queda registrado como fallido.
 
-## 3. Pendiente
+## 3. Sincronización de solicitudes con otra herramienta
+
+Para herramientas donde la gente ya registra pedidos (mesa de ayuda, ERP, formulario). Se activa
+sobre una conexión **API REST** en Integraciones → «Solicitudes 3D».
+
+- **Lectura periódica:** cada *N* minutos (1–1440) HERA hace `GET <ruta de la lista>` y toma la
+  lista de la ruta indicada en la respuesta (`data.items`). Un campo de filtro opcional deja pasar
+  solo lo que es impresión 3D. Las nuevas se crean en HERA a nombre de un usuario técnico sin
+  acceso («Herramienta: <nombre>»); quién lo pidió en la herramienta se guarda aparte y solo lo ve
+  gestión.
+- **Traducción de estados:** una tabla de entrada (valor externo → fase de HERA) y otra de salida
+  (fase de HERA → valor externo). Fase sin valor de salida = no se envía.
+- **Envío:** cada cambio de fase o avance en HERA marca el vínculo como pendiente y se envía al
+  momento (`PATCH|PUT|POST <ruta con {id}>` con una plantilla JSON y marcadores `{{status}}`,
+  `{{overall_pct}}`, `{{progress}}`, `{{note}}`, `{{hera_code}}`…). Si falla, se reintenta en
+  cada ejecución hasta 10 veces y luego queda en error hasta «Reintentar envíos».
+- **Quién manda:** HERA. Desde la herramienta solo se acepta la **cancelación** de algo que aún
+  espera; cualquier otro cambio de estado se cuenta como conflicto y HERA reenvía el suyo. Título,
+  descripción, cantidad, color, material, medidas y fecha se actualizan desde la herramienta solo
+  mientras la solicitud está «Recibida» o «En revisión».
+- **Orden y concurrencia:** un bloqueo consultivo por vínculo y un contador de cambios
+  (`change_seq`) evitan envíos simultáneos y que se pierda un cambio hecho durante un envío.
+- **Programador:** `POST /api/sync/run` con `Authorization: Bearer $HERA_SYNC_TOKEN` ejecuta lo que
+  toque según el intervalo de cada conexión. En servidor propio: un `cron` o `systemd timer` cada
+  minuto. En la nube provisional: `pg_cron` + `pg_net` de Supabase, con el token en Supabase Vault.
+- **Límites:** sin paginación (la ruta de la lista debe devolver las solicitudes abiertas, máx.
+  500 por lectura y 1 MB); los adjuntos de la herramienta no se copian todavía.
+
+## 4. Pendiente
 - Control de impresoras por MCP: no antes de la Fase 3 y solo para capacidades verificadas, con confirmación humana.
 - Reintentos automáticos de webhooks con espera creciente.
 - OAuth 2.1 para clientes MCP que no admiten cabeceras fijas.

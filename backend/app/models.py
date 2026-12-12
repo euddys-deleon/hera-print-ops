@@ -435,6 +435,67 @@ class IntegrationDelivery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
+class RequestSyncConfig(Base):
+    """Sincronización de solicitudes con una API externa (conexión de tipo API REST).
+
+    HERA consulta la lista de la herramienta cada `interval_minutes`, importa las nuevas y
+    devuelve a la herramienta el estado de HERA cuando cambia. HERA manda en las fases de
+    producción; desde fuera solo se acepta la cancelación de una solicitud que aún espera.
+    """
+    __tablename__ = "request_sync_configs"
+    __table_args__ = (CheckConstraint("interval_minutes between 1 and 1440", name="ck_sync_interval"),)
+
+    integration_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("integrations.id", ondelete="CASCADE"),
+                                                      primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=5)
+    import_new: Mapped[bool] = mapped_column(Boolean, default=True)
+    list_path: Mapped[str] = mapped_column(String(300))
+    items_path: Mapped[str | None] = mapped_column(String(120))
+    fields: Mapped[dict] = mapped_column(JsonType, default=dict)          # campo HERA → ruta en el JSON externo
+    filter_field: Mapped[str | None] = mapped_column(String(120))
+    filter_values: Mapped[list] = mapped_column(JsonType, default=list)
+    status_in: Mapped[dict] = mapped_column(JsonType, default=dict)       # valor externo → estado HERA
+    status_out: Mapped[dict] = mapped_column(JsonType, default=dict)      # estado HERA → valor externo
+    push_method: Mapped[str] = mapped_column(String(8), default="PATCH")
+    push_path: Mapped[str] = mapped_column(String(300))
+    push_body: Mapped[dict | list] = mapped_column(JsonType, default=dict)
+    requester_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ok: Mapped[bool | None] = mapped_column(Boolean)
+    last_detail: Mapped[str | None] = mapped_column(String(300))
+    last_counts: Mapped[dict | None] = mapped_column(JsonType)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+    integration: Mapped[Integration] = relationship()
+
+
+class RequestSyncLink(Base):
+    """Vínculo entre una solicitud de HERA y su registro en la herramienta externa."""
+    __tablename__ = "request_sync_links"
+    __table_args__ = (UniqueConstraint("integration_id", "external_id", name="uq_sync_link_external"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    integration_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("integrations.id", ondelete="CASCADE"), index=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("print_requests.id", ondelete="CASCADE"), unique=True)
+    external_id: Mapped[str] = mapped_column(String(200))
+    external_status: Mapped[str | None] = mapped_column(String(120))   # último valor visto o enviado
+    external_requester: Mapped[str | None] = mapped_column(String(200))
+    pushed_status: Mapped[str | None] = mapped_column(String(32))      # estado HERA enviado con éxito
+    push_pending: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    push_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # Sube con cada cambio en HERA: un envío solo se da por bueno si nadie cambió nada mientras tanto.
+    change_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    last_pulled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    integration: Mapped[Integration] = relationship()
+
+
 # ---------------------------------------------------------------- solicitudes de impresión
 
 class RequestPriority(str, enum.Enum):

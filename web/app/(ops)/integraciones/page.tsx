@@ -1,6 +1,7 @@
 "use client";
 
 import PasswordInput from "@/components/PasswordInput";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { can, useSession } from "@/components/Shell";
 import { Button, Field, inputCls, Modal, Notice } from "@/components/ui";
@@ -297,6 +298,8 @@ function ConnectionCard({ c, catalog, onChange, onCall, onHistory }:
         <Button onClick={test} disabled={busy}>{busy ? "Probando…" : "Probar"}</Button>
         {c.kind !== "webhook" && <Button onClick={onCall} disabled={!c.enabled || (c.kind === "mcp_server" && !c.tools_cache)}
           title={c.kind === "mcp_server" && !c.tools_cache ? "Pruebe primero para descubrir sus herramientas" : undefined}>Llamar</Button>}
+        {c.kind === "http_api" && <Link href={`/integraciones/${c.id}/solicitudes`}
+          className="btn rounded-[4px] border border-plum-700 px-3.5 py-2 text-sm text-pla hover:border-plum-500 hover:bg-plum-850">Solicitudes 3D</Link>}
         <Button onClick={onHistory}>Historial</Button>
         <Button onClick={toggle}>{c.enabled ? "Desactivar" : "Activar"}</Button>
         <Button variant="danger" onClick={remove}>Eliminar</Button>

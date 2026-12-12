@@ -227,6 +227,7 @@ export interface PrintRequest {
   project_id: string | null;
   project_name: string | null;
   cost: CostOut | null;
+  external?: { integration_name: string; external_id: string; external_requester: string | null; push_pending: boolean; last_error: string | null } | null;
   requester_name: string | null;
   requester: { id: string; full_name: string; email: string; company: string | null; job_title: string | null; department: string | null } | null;
   internal_priority: number | null;
@@ -277,4 +278,59 @@ export interface ReportSummary {
   material_g: { consumption: number; loss: number; waste: number };
   maintenance: { done: number; corrective: number; cost: number; downtime_hours: number; overdue: number; soon: number };
   costs: { delivered_actual_total: number; with_actual: number; without_actual: number } | null;
+}
+
+// ---------------------------------------------------------------- sincronización de solicitudes
+export interface RequestSyncConfig {
+  integration_id: string;
+  enabled: boolean;
+  interval_minutes: number;
+  import_new: boolean;
+  list_path: string;
+  items_path: string | null;
+  fields: Record<string, string>;
+  filter_field: string | null;
+  filter_values: string[];
+  status_in: Record<string, RequestStatus>;
+  status_out: Partial<Record<RequestStatus, string>>;
+  push_method: "PATCH" | "PUT" | "POST";
+  push_path: string;
+  push_body: unknown;
+  last_run_at: string | null;
+  last_ok: boolean | null;
+  last_detail: string | null;
+  last_counts: Record<string, number> | null;
+  pending: number;
+  failing: number;
+  linked: number;
+}
+
+export interface RequestSyncCatalog {
+  fields: Record<string, string>;
+  placeholders: Record<string, string>;
+  scheduler: boolean;
+}
+
+export interface SyncPreview {
+  ok: boolean;
+  detail: string;
+  total: number;
+  items: Record<string, string | null>[];
+  unmapped_status: string[];
+}
+
+export interface SyncLink {
+  request_id: string;
+  code: string;
+  title: string;
+  status: RequestStatus;
+  external_id: string;
+  external_status: string | null;
+  external_requester: string | null;
+  pushed_status: string | null;
+  push_pending: boolean;
+  push_attempts: number;
+  last_error: string | null;
+  last_pulled_at: string | null;
+  last_pushed_at: string | null;
 }

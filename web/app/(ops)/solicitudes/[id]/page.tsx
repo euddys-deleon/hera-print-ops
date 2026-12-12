@@ -265,6 +265,15 @@ function StaffPanel({ r, onChange }: { r: PrintRequest; onChange: (r: PrintReque
       {manage && r.requester && (
         <section className="rounded-[6px] border border-accent/50 bg-plum-900 p-5">
           <h2 className="font-semibold">Quién lo pide <span className="text-xs font-normal text-plum-400">(solo lo ve producción)</span></h2>
+          {r.external ? (
+            <dl className="mt-3 space-y-2 text-sm">
+              <Item k="Persona" v={r.external.external_requester ?? "Sin indicar en la herramienta"} />
+              <Item k="Origen" v={`${r.external.integration_name} · #${r.external.external_id}`} />
+              <Item k="Estado allá" v={r.external.push_pending
+                ? <span className={r.external.last_error ? "text-fault" : "text-pause"}>{r.external.last_error ?? "Envío pendiente"}</span>
+                : <span className="text-ok">Al día con HERA</span>} />
+            </dl>
+          ) : (
           <dl className="mt-3 space-y-2 text-sm">
             <Item k="Persona" v={r.requester.full_name} />
             <Item k="Empresa" v={r.requester.company ?? "Sin indicar"} />
@@ -272,6 +281,7 @@ function StaffPanel({ r, onChange }: { r: PrintRequest; onChange: (r: PrintReque
             <Item k="Departamento" v={r.requester.department ?? "Sin indicar"} />
             <Item k="Correo" v={<a className="link-underline" href={`mailto:${r.requester.email}`}>{r.requester.email}</a>} />
           </dl>
+          )}
           <form onSubmit={saveInternal} className="mt-4 space-y-3 border-t border-plum-800 pt-4">
             <Field label="Prioridad interna" hint="Más alta = antes en la cola. El solicitante no la ve.">
               <input name="internal_priority" type="number" min={-100} max={100} defaultValue={r.internal_priority ?? 0} className={inputCls} />

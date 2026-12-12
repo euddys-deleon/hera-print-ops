@@ -55,6 +55,13 @@ class Settings(BaseSettings):
     outbound_timeout_s: float = 10.0
     outbound_max_response_bytes: int = 1_000_000
 
+    # Sincronización periódica de solicitudes con herramientas externas.
+    # El programador (cron del servidor o pg_cron en la nube) llama a POST /api/sync/run
+    # con «Authorization: Bearer <sync_token>». Sin token, ese punto de entrada queda cerrado.
+    sync_token: str = ""
+    sync_max_items: int = 500           # registros externos procesados por ejecución
+    sync_max_push_attempts: int = 10    # tras esto, el envío queda en error hasta reintentar a mano
+
 
 @lru_cache
 def get_settings() -> Settings:

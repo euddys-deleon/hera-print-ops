@@ -467,6 +467,106 @@ class IntegrationCallIn(BaseModel):
     arguments: dict = Field(default_factory=dict)
 
 
+_SYNC_PATH = r"^[\w\-]+(\.[\w\-]+)*$"
+
+
+class RequestSyncIn(BaseModel):
+    """Configuración de sincronización de solicitudes con una API externa."""
+    enabled: bool = True
+    interval_minutes: int = Field(default=5, ge=1, le=1440)
+    import_new: bool = True
+    list_path: str = Field(min_length=1, max_length=300)
+    items_path: str | None = Field(default=None, max_length=120, pattern=_SYNC_PATH)
+    fields: dict[str, str] = Field(default_factory=dict)
+    filter_field: str | None = Field(default=None, max_length=120, pattern=_SYNC_PATH)
+    filter_values: list[str] = Field(default_factory=list, max_length=20)
+    status_in: dict[str, RequestStatus] = Field(default_factory=dict)
+    status_out: dict[RequestStatus, str] = Field(default_factory=dict)
+    push_method: str = Field(default="PATCH", pattern=r"^(PATCH|PUT|POST)$")
+    push_path: str = Field(min_length=1, max_length=300)
+    push_body: dict | list = Field(default_factory=lambda: {"status": "{{status}}"})
+
+    @model_validator(mode="after")
+    def _check(self):
+        import json
+        import re
+
+        for p in (self.list_path, self.push_path):
+            if "://" in p or p.strip().startswith("//") or ".." in p:
+                raise ValueError("Las rutas son relativas a la URL base de la conexión (sin «://» ni «..»)")
+        if "{id}" not in self.push_path:
+            raise ValueError("La ruta de envío debe incluir {id} (el identificador en la herramienta)")
+        allowed = {"id", "status", "title", "description", "quantity", "color", "material", "width_mm",
+                   "depth_mm", "height_mm", "needed_by", "requester"}
+        unknown = set(self.fields) - allowed
+        if unknown:
+            raise ValueError(f"Campos desconocidos: {', '.join(sorted(unknown))}")
+        if not self.fields.get("id") or not self.fields.get("status"):
+            raise ValueError("Indique dónde están el identificador y el estado de cada solicitud")
+        for k, v in self.fields.items():
+            if v and (len(v) > 120 or not re.fullmatch(_SYNC_PATH, v)):
+                raise ValueError(f"Ruta no válida para «{k}»: use nombres separados por puntos")
+        self.fields = {k: v for k, v in self.fields.items() if v}
+        if self.filter_field and not self.filter_values:
+            raise ValueError("Indique qué valores del filtro corresponden a impresión 3D")
+        if len(self.status_in) > 60 or len(self.status_out) > 20:
+            raise ValueError("Demasiados valores de estado")
+        for k, v in list(self.status_in.items()) + [(k.value, v) for k, v in self.status_out.items()]:
+            if not str(k).strip() or len(str(k)) > 120 or len(str(v)) > 120:
+                raise ValueError("Cada valor de estado debe tener entre 1 y 120 caracteres")
+        if len(json.dumps(self.push_body)) > 4000:
+            raise ValueError("La plantilla de envío supera 4000 caracteres")
+        return self
+
+
+class RequestSyncOut(ORM):
+    integration_id: uuid.UUID
+    enabled: bool
+    interval_minutes: int
+    import_new: bool
+    list_path: str
+    items_path: str | None
+    fields: dict[str, str]
+    filter_field: str | None
+    filter_values: list[str]
+    status_in: dict[str, str]
+    status_out: dict[str, str]
+    push_method: str
+    push_path: str
+    push_body: dict | list
+    last_run_at: datetime | None
+    last_ok: bool | None
+    last_detail: str | None
+    last_counts: dict | None
+    pending: int = 0
+    failing: int = 0
+    linked: int = 0
+
+
+class SyncLinkOut(BaseModel):
+    request_id: uuid.UUID
+    code: str
+    title: str
+    status: RequestStatus
+    external_id: str
+    external_status: str | None
+    external_requester: str | None
+    pushed_status: str | None
+    push_pending: bool
+    push_attempts: int
+    last_error: str | None
+    last_pulled_at: datetime | None
+    last_pushed_at: datetime | None
+
+
+class ExternalRefOut(BaseModel):
+    integration_name: str
+    external_id: str
+    external_requester: str | None
+    push_pending: bool
+    last_error: str | None
+
+
 class DeliveryOut(ORM):
     id: int
     action: str
@@ -561,6 +661,7 @@ class RequestOut(BaseModel):
     requester_name: str | None = None
     # Solo con permiso de gestión:
     cost: CostOut | None = None
+    external: ExternalRefOut | None = None  # origen en una herramienta conectada (solo gestión)
     requester: RequesterOut | None = None
     internal_priority: int | None = None
     internal_notes: str | None = None

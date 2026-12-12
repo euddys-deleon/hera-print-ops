@@ -91,6 +91,7 @@ cd web && npx tsc --noEmit && npm run lint && npm run build
 | `HERA_ENVIRONMENT` | `production` oculta la documentación interactiva de la API |
 | `HERA_PUBLIC_URL` | URL con la que se accede a HERA; anuncia `/mcp` y valida la cabecera Host |
 | `HERA_OUTBOUND_ALLOW_PRIVATE` | `true` permite conexiones salientes a la red local (por defecto solo HTTPS a Internet) |
+| `HERA_SYNC_TOKEN` | Token del programador que llama a `POST /api/sync/run` (sincronización de solicitudes); vacío = desactivado |
 | `HERA_API_URL` (web) | URL interna de la API para el reenvío de `/api` y `/mcp` |
 
 ## Usuarios
