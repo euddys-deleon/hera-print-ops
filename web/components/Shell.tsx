@@ -27,6 +27,14 @@ const LIVE: { href: string; label: string; perm: string | string[] }[] = [
   { href: "/integraciones", label: "Integraciones", perm: "integrations:manage" },
   { href: "/usuarios", label: "Usuarios", perm: "users:manage" },
 ];
+// Si la persona no tiene cargo registrado, se muestra su rol en HERA.
+const ROLE_LABEL: Record<Session["user"]["role"], string> = {
+  admin: "Administración",
+  production_manager: "Responsable de producción",
+  operator: "Operación",
+  requester: "Solicitante",
+  viewer: "Solo lectura",
+};
 const allowed = (s: Session | null, perm: string | string[]) =>
   (Array.isArray(perm) ? perm : [perm]).some((p) => can(s, p));
 
@@ -74,13 +82,13 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   return (
     <SessionCtx.Provider value={session}>
       <div className="min-h-dvh md:grid md:grid-cols-[13.5rem_1fr]">
-        <aside className="border-b border-plum-700 bg-plum-950 md:sticky md:top-0 md:h-dvh md:border-r md:border-b-0">
+        <aside className="border-b border-plum-700 bg-plum-950 md:sticky md:top-0 md:flex md:h-dvh md:flex-col md:border-r md:border-b-0">
           <Link href={home} className="flex items-center justify-between px-5 pt-5 pb-4 md:block" aria-label="HERA, ir al inicio">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/marca/hera-logo.png" alt="HERA" width={170} height={64} className="brand-mark w-32 md:w-40" />
             <p className="text-xs text-plum-400 md:mt-2">Impresión 3D de SIRYNIX</p>
           </Link>
-          <nav aria-label="Secciones" className="flex gap-1 overflow-x-auto px-3 pb-3 md:block md:space-y-0.5">
+          <nav aria-label="Secciones" className="flex gap-1 overflow-x-auto px-3 pb-3 md:block md:min-h-0 md:flex-1 md:space-y-0.5 md:overflow-y-auto">
             {LIVE.filter((l) => allowed(session, l.perm)).map((l) => {
               const active = l.href === "/" ? path === "/"
                 : l.href === "/cola" ? path === "/cola" && !laserView
@@ -103,13 +111,16 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               Salir
             </button>
           </nav>
-          <div className="hidden border-t border-plum-800 px-6 py-4 md:absolute md:inset-x-0 md:bottom-0 md:block">
-            <p className="truncate text-sm">{session.user.full_name}</p>
-            <div className="mt-1 flex gap-4">
-              <button onClick={() => setPwOpen(true)} className="link-underline whitespace-nowrap text-sm text-plum-400 hover:text-pla">
+          <div className="hidden border-t border-plum-800 shrink-0 px-5 pt-4 pb-5 md:block">
+            <p className="truncate text-[0.95rem] font-semibold leading-tight text-pla">{session.user.full_name}</p>
+            <p className="mt-1 truncate text-xs leading-snug text-plum-400">
+              {session.user.job_title?.trim() || ROLE_LABEL[session.user.role]}
+            </p>
+            <div className="mt-3.5 flex items-center justify-between gap-3 text-[0.8rem]">
+              <button onClick={() => setPwOpen(true)} className="link-underline whitespace-nowrap text-pla-dim hover:text-pla">
                 Mi contraseña
               </button>
-              <button onClick={logout} className="link-underline whitespace-nowrap text-sm text-plum-400 hover:text-pla">
+              <button onClick={logout} className="link-underline whitespace-nowrap text-pla-dim hover:text-accent">
                 Cerrar sesión
               </button>
             </div>
