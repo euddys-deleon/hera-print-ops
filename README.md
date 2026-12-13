@@ -66,7 +66,7 @@ cd web && npm install && npm run dev   # http://localhost:3000, /api se reenvía
 ## Instalación on-premise (Docker)
 
 ```bash
-cp .env.example .env        # completar POSTGRES_PASSWORD y HERA_SECRET_KEY
+cp .env.example .env        # completar POSTGRES_PASSWORD, HERA_SECRET_KEY, HERA_PUBLIC_URL (y HERA_SYNC_TOKEN si se sincroniza)
 docker compose up -d --build
 docker compose exec api python -m app.cli seed-materials
 docker compose exec api python -m app.cli create-admin --email ... --name "..."
@@ -98,9 +98,9 @@ cd web && npx tsc --noEmit && npm run lint && npm run build
 
 Pantalla **Usuarios** (solo administración): alta, edición de nombre, rol y departamento, desactivación y reactivación, restablecer contraseña y cerrar sesiones. Un cambio de rol, una desactivación o un restablecimiento cierran las sesiones abiertas de esa persona. No se puede cambiar el propio rol ni desactivarse, y siempre queda al menos un administrador activo. Cada persona puede cambiar su contraseña desde **Mi contraseña**. El límite de intentos de acceso se guarda en la base de datos, así funciona igual con varias instancias.
 
-## Despliegue de la web en Vercel
+## Despliegue
 
-Solo como vista previa de la interfaz: el entorno completo (API, base de datos y puente con las impresoras) se instala en el servidor propio de SIRYNIX. En Vercel el proyecto usa `web/` como raíz; sin `HERA_API_URL` la web muestra que la API no está disponible.
+Guía completa, paso a paso, en [docs/despliegue.md](docs/despliegue.md): servidor propio con Docker Compose (destino final, el único que alcanza las impresoras de la LAN) y nube gratuita con Vercel + Supabase (versión provisional publicada en https://hera-print-ops.vercel.app).
 
 ## Roles
 

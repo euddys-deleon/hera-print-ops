@@ -23,6 +23,7 @@ services:
       HERA_ENVIRONMENT: ${HERA_ENVIRONMENT:-production}
       HERA_PUBLIC_URL: ${HERA_PUBLIC_URL:?definir en .env}
       HERA_OUTBOUND_ALLOW_PRIVATE: ${HERA_OUTBOUND_ALLOW_PRIVATE:-false}
+      HERA_SYNC_TOKEN: ${HERA_SYNC_TOKEN:-}
     depends_on:
       db:
         condition: service_healthy
@@ -34,6 +35,24 @@ services:
       HERA_API_URL: http://api:8000
     ports:
       - "3000:3000"
+    depends_on: [api]
+    restart: unless-stopped
+
+  # Programador de la sincronización de solicitudes con herramientas externas.
+  # Llama cada minuto a POST /api/sync/run; cada conexión respeta su propio intervalo.
+  # Sin HERA_SYNC_TOKEN no hace nada.
+  sync:
+    image: curlimages/curl:8.11.1
+    environment:
+      HERA_SYNC_TOKEN: ${HERA_SYNC_TOKEN:-}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -z "$$HERA_SYNC_TOKEN" ]; then echo "HERA_SYNC_TOKEN vacío: sincronización desactivada"; exec sleep infinity; fi
+        while true; do
+          curl -fsS -m 55 -X POST -H "Authorization: Bearer $$HERA_SYNC_TOKEN" http://api:8000/api/sync/run || echo "sync: fallo"
+          sleep 60
+        done
     depends_on: [api]
     restart: unless-stopped
 
