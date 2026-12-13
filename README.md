@@ -22,6 +22,13 @@ Centro de operaciones del departamento de impresión 3D de **SIRYNIX**: impresor
 
 No existe todavía: cola, proyectos, solicitudes, envío de trabajos, gateway, láser, mantenimiento, informes. La interfaz los nombra con su fase y no muestra botones sin acción.
 
+## Integraciones (API y MCP)
+
+Detalle en [docs/integraciones.md](docs/integraciones.md).
+
+- **Entrada:** claves `hera_…` con permisos delegados (lectura de panel, impresoras, inventario, auditoría; reservas e inventario si se marca). Sirven para la API REST (`Authorization: Bearer`) y para el servidor MCP en `/mcp` (Streamable HTTP). Herramientas MCP: `resumen_panel`, `listar_impresoras`, `listar_bobinas`, `consultar_bobina`, `reservar_material`, `liberar_reserva`. No hay control de impresoras por clave.
+- **Salida:** conexiones a APIs REST, a servidores MCP externos (HERA actúa como cliente) y webhooks firmados con HMAC para los eventos `inventario.movimiento`, `inventario.reserva`, `inventario.stock_bajo` e `impresora.estado`.
+
 ## Estructura
 
 ```
@@ -59,7 +66,7 @@ cd web && npm install && npm run dev   # http://localhost:3000, /api se reenvía
 ## Instalación on-premise (Docker)
 
 ```bash
-cp .env.example .env        # completar POSTGRES_PASSWORD y HERA_SECRET_KEY
+cp .env.example .env        # completar POSTGRES_PASSWORD, HERA_SECRET_KEY, HERA_PUBLIC_URL (y HERA_SYNC_TOKEN si se sincroniza)
 docker compose up -d --build
 docker compose exec api python -m app.cli seed-materials
 docker compose exec api python -m app.cli create-admin --email ... --name "..."
@@ -82,7 +89,18 @@ cd web && npx tsc --noEmit && npm run lint && npm run build
 | `HERA_SECRET_KEY` | Clave Fernet para cifrar credenciales de impresoras (obligatoria) |
 | `HERA_COOKIE_SECURE` | `true` con HTTPS |
 | `HERA_ENVIRONMENT` | `production` oculta la documentación interactiva de la API |
-| `HERA_API_URL` (web) | URL interna de la API para el reenvío de `/api` |
+| `HERA_PUBLIC_URL` | URL con la que se accede a HERA; anuncia `/mcp` y valida la cabecera Host |
+| `HERA_OUTBOUND_ALLOW_PRIVATE` | `true` permite conexiones salientes a la red local (por defecto solo HTTPS a Internet) |
+| `HERA_SYNC_TOKEN` | Token del programador que llama a `POST /api/sync/run` (sincronización de solicitudes); vacío = desactivado |
+| `HERA_API_URL` (web) | URL interna de la API para el reenvío de `/api` y `/mcp` |
+
+## Usuarios
+
+Pantalla **Usuarios** (solo administración): alta, edición de nombre, rol y departamento, desactivación y reactivación, restablecer contraseña y cerrar sesiones. Un cambio de rol, una desactivación o un restablecimiento cierran las sesiones abiertas de esa persona. No se puede cambiar el propio rol ni desactivarse, y siempre queda al menos un administrador activo. Cada persona puede cambiar su contraseña desde **Mi contraseña**. El límite de intentos de acceso se guarda en la base de datos, así funciona igual con varias instancias.
+
+## Despliegue
+
+Guía completa, paso a paso, en [docs/despliegue.md](docs/despliegue.md): servidor propio con Docker Compose (destino final, el único que alcanza las impresoras de la LAN) y nube gratuita con Vercel + Supabase (versión provisional publicada en https://hera-print-ops.vercel.app).
 
 ## Roles
 

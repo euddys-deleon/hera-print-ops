@@ -59,6 +59,14 @@ class Perm:
     DASHBOARD_VIEW = "dashboard:view"
     AUDIT_VIEW = "audit:view"
     USERS_MANAGE = "users:manage"
+    INTEGRATIONS_MANAGE = "integrations:manage"  # claves de API, MCP y conexiones salientes
+    REQUESTS_CREATE = "requests:create"      # pedir impresiones y seguir las propias
+    REQUESTS_WORK = "requests:work"          # ver la cola y avanzar fases de producción
+    REQUESTS_MANAGE = "requests:manage"      # datos privados del solicitante, prioridad interna, aceptar/rechazar
+    COSTS_MANAGE = "costs:manage"            # tarifas y costos por solicitud (privado)
+    MAINTENANCE_LOG = "maintenance:log"      # registrar mantenimientos hechos
+    MAINTENANCE_MANAGE = "maintenance:manage"  # definir tareas periódicas
+    REPORTS_VIEW = "reports:view"
 
 
 _ALL = {v for k, v in vars(Perm).items() if not k.startswith("_")}
@@ -69,15 +77,36 @@ ROLE_PERMISSIONS: dict[Role, set[str]] = {
     Role.operator: {
         Perm.PRINTERS_VIEW, Perm.PRINTERS_CONTROL, Perm.PRINTERS_TEST,
         Perm.INVENTORY_VIEW, Perm.INVENTORY_MANAGE, Perm.DASHBOARD_VIEW,
+        Perm.REQUESTS_CREATE, Perm.REQUESTS_WORK, Perm.MAINTENANCE_LOG,
     },
-    # Un solicitante no controla impresoras ni modifica inventario.
-    Role.requester: {Perm.DASHBOARD_VIEW},
+    # Un solicitante no controla impresoras ni modifica inventario: solo pide y sigue lo suyo.
+    Role.requester: {Perm.REQUESTS_CREATE},
     Role.viewer: {Perm.PRINTERS_VIEW, Perm.INVENTORY_VIEW, Perm.DASHBOARD_VIEW},
 }
 
 
 def has_perm(role: Role, perm: str) -> bool:
     return perm in ROLE_PERMISSIONS.get(role, set())
+
+
+# Permisos que se pueden delegar a una clave de API / cliente MCP. Gestión de usuarios,
+# integraciones y control de impresoras quedan fuera: una herramienta externa no puede
+# crear cuentas, emitir nuevas claves ni mover una máquina.
+API_KEY_SCOPES: dict[str, str] = {
+    Perm.DASHBOARD_VIEW: "Leer el panel de operaciones",
+    Perm.PRINTERS_VIEW: "Leer impresoras y su estado",
+    Perm.INVENTORY_VIEW: "Leer inventario, bobinas y reservas",
+    Perm.INVENTORY_MANAGE: "Reservar, liberar y registrar movimientos de material",
+    Perm.AUDIT_VIEW: "Leer la bitácora de auditoría",
+}
+
+API_KEY_PREFIX = "hera_"
+
+
+def new_api_key() -> tuple[str, str]:
+    """Devuelve (prefijo público, clave completa). La clave solo se muestra una vez."""
+    prefix = secrets.token_hex(4)
+    return prefix, f"{API_KEY_PREFIX}{prefix}_{secrets.token_urlsafe(32)}"
 
 
 # ---------------------------------------------------------------- cifrado

@@ -27,6 +27,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     Numeric,
+    Sequence,
     String,
     Text,
     UniqueConstraint,
@@ -62,6 +63,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[Role] = mapped_column(_enum(Role, "role"))
     department: Mapped[str | None] = mapped_column(String(120))
+    # Datos del solicitante (los ve solo administración/producción para decidir prioridades).
+    company: Mapped[str | None] = mapped_column(String(160))
+    job_title: Mapped[str | None] = mapped_column(String(120))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -354,3 +358,346 @@ class MaterialReservation(Base):
     spool: Mapped[Spool] = relationship()
 
     __table_args__ = (CheckConstraint("grams > 0", name="ck_reservation_positive"),)
+
+
+# ================================================================ integraciones (API / MCP)
+
+class ApiKey(Base):
+    """Clave de acceso para herramientas externas (API REST y servidor MCP).
+
+    Solo se guarda el SHA-256 del secreto; el valor completo se muestra una única vez.
+    Sus permisos efectivos son la intersección de `scopes` con los del rol de quien la creó.
+    """
+    __tablename__ = "api_keys"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(80))
+    prefix: Mapped[str] = mapped_column(String(16), unique=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    scopes: Mapped[list] = mapped_column(JsonType, default=list)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    owner: Mapped[User] = relationship()
+
+
+class IntegrationKind(str, enum.Enum):
+    http_api = "http_api"      # HERA llama a una API REST externa
+    mcp_server = "mcp_server"  # HERA se conecta como cliente a un servidor MCP externo
+    webhook = "webhook"        # HERA envía eventos firmados a una URL
+
+
+class IntegrationAuth(str, enum.Enum):
+    none = "none"
+    bearer = "bearer"
+    header = "header"
+
+
+class Integration(Base):
+    """Conexión saliente de HERA hacia otra herramienta."""
+    __tablename__ = "integrations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    kind: Mapped[IntegrationKind] = mapped_column(_enum(IntegrationKind, "integration_kind"))
+    base_url: Mapped[str] = mapped_column(String(500))
+    auth_type: Mapped[IntegrationAuth] = mapped_column(_enum(IntegrationAuth, "integration_auth"),
+                                                       default=IntegrationAuth.none)
+    auth_header_name: Mapped[str | None] = mapped_column(String(60))
+    # Secreto (token o firma de webhook) cifrado con Fernet. Nunca se devuelve.
+    secret_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    events: Mapped[list] = mapped_column(JsonType, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean)
+    last_test_detail: Mapped[str | None] = mapped_column(String(300))
+    tools_cache: Mapped[list | None] = mapped_column(JsonType)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+
+class IntegrationDelivery(Base):
+    """Registro de cada envío o llamada saliente (traza de auditoría técnica)."""
+    __tablename__ = "integration_deliveries"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    integration_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("integrations.id"), index=True)
+    action: Mapped[str] = mapped_column(String(80))       # evento o herramienta/ruta llamada
+    ok: Mapped[bool] = mapped_column(Boolean)
+    status_code: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class RequestSyncConfig(Base):
+    """Sincronización de solicitudes con una API externa (conexión de tipo API REST).
+
+    HERA consulta la lista de la herramienta cada `interval_minutes`, importa las nuevas y
+    devuelve a la herramienta el estado de HERA cuando cambia. HERA manda en las fases de
+    producción; desde fuera solo se acepta la cancelación de una solicitud que aún espera.
+    """
+    __tablename__ = "request_sync_configs"
+    __table_args__ = (CheckConstraint("interval_minutes between 1 and 1440", name="ck_sync_interval"),)
+
+    integration_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("integrations.id", ondelete="CASCADE"),
+                                                      primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=5)
+    import_new: Mapped[bool] = mapped_column(Boolean, default=True)
+    list_path: Mapped[str] = mapped_column(String(300))
+    items_path: Mapped[str | None] = mapped_column(String(120))
+    fields: Mapped[dict] = mapped_column(JsonType, default=dict)          # campo HERA → ruta en el JSON externo
+    filter_field: Mapped[str | None] = mapped_column(String(120))
+    filter_values: Mapped[list] = mapped_column(JsonType, default=list)
+    status_in: Mapped[dict] = mapped_column(JsonType, default=dict)       # valor externo → estado HERA
+    status_out: Mapped[dict] = mapped_column(JsonType, default=dict)      # estado HERA → valor externo
+    push_method: Mapped[str] = mapped_column(String(8), default="PATCH")
+    push_path: Mapped[str] = mapped_column(String(300))
+    push_body: Mapped[dict | list] = mapped_column(JsonType, default=dict)
+    requester_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ok: Mapped[bool | None] = mapped_column(Boolean)
+    last_detail: Mapped[str | None] = mapped_column(String(300))
+    last_counts: Mapped[dict | None] = mapped_column(JsonType)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+    integration: Mapped[Integration] = relationship()
+
+
+class RequestSyncLink(Base):
+    """Vínculo entre una solicitud de HERA y su registro en la herramienta externa."""
+    __tablename__ = "request_sync_links"
+    __table_args__ = (UniqueConstraint("integration_id", "external_id", name="uq_sync_link_external"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    integration_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("integrations.id", ondelete="CASCADE"), index=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("print_requests.id", ondelete="CASCADE"), unique=True)
+    external_id: Mapped[str] = mapped_column(String(200))
+    external_status: Mapped[str | None] = mapped_column(String(120))   # último valor visto o enviado
+    external_requester: Mapped[str | None] = mapped_column(String(200))
+    pushed_status: Mapped[str | None] = mapped_column(String(32))      # estado HERA enviado con éxito
+    push_pending: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    push_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # Sube con cada cambio en HERA: un envío solo se da por bueno si nadie cambió nada mientras tanto.
+    change_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    last_pulled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    integration: Mapped[Integration] = relationship()
+
+
+# ---------------------------------------------------------------- solicitudes de impresión
+
+class RequestPriority(str, enum.Enum):
+    low = "low"
+    normal = "normal"
+    high = "high"
+    urgent = "urgent"
+
+
+class RequestStatus(str, enum.Enum):
+    received = "received"            # enviada, aún sin revisar
+    reviewing = "reviewing"          # producción la está evaluando
+    approved = "approved"            # aceptada, pendiente de entrar en cola
+    queued = "queued"                # en cola de impresión
+    printing = "printing"
+    post_processing = "post_processing"
+    ready = "ready"                  # lista para entregar
+    delivered = "delivered"
+    rejected = "rejected"
+    cancelled = "cancelled"
+
+
+class RequestProcess(str, enum.Enum):
+    print_3d = "print_3d"
+    laser = "laser"
+
+
+class LaserOperation(str, enum.Enum):
+    cut = "cut"
+    engrave = "engrave"
+    both = "both"
+
+
+class ProjectStatus(str, enum.Enum):
+    active = "active"
+    closed = "closed"
+
+
+class Project(Base):
+    """Agrupa solicitudes de un mismo encargo o cliente."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(160))
+    client: Mapped[str | None] = mapped_column(String(160))
+    description: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[ProjectStatus] = mapped_column(_enum(ProjectStatus, "project_status"), default=ProjectStatus.active)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CostSettings(Base):
+    """Tarifas para estimar costos (una sola fila, id=1)."""
+
+    __tablename__ = "cost_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    machine_hour_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)   # desgaste + energía por hora
+    laser_hour_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)
+    labor_hour_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)
+    overhead_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+REQUEST_NUMBER_SEQ = Sequence("print_request_number_seq", start=1)
+
+
+class PrintRequest(Base):
+    """Pedido de un solicitante. `internal_priority` e `internal_notes` nunca se envían
+    al solicitante: son la decisión privada de producción."""
+
+    __tablename__ = "print_requests"
+    __table_args__ = (
+        CheckConstraint("quantity between 1 and 10000", name="ck_request_quantity"),
+        CheckConstraint("progress_pct between 0 and 100", name="ck_request_progress"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    number: Mapped[int] = mapped_column(Integer, REQUEST_NUMBER_SEQ, server_default=REQUEST_NUMBER_SEQ.next_value(),
+                                        unique=True, index=True)
+    requester_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str | None] = mapped_column(Text)
+    width_mm: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))
+    depth_mm: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))
+    height_mm: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))
+    color: Mapped[str] = mapped_column(String(80))
+    material: Mapped[str | None] = mapped_column(String(40))
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    priority: Mapped[RequestPriority] = mapped_column(_enum(RequestPriority, "request_priority"),
+                                                      default=RequestPriority.normal)
+    needed_by: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[RequestStatus] = mapped_column(_enum(RequestStatus, "request_status"),
+                                                  default=RequestStatus.received, index=True)
+    progress_pct: Mapped[int] = mapped_column(Integer, default=0)  # avance informado al imprimir
+    status_note: Mapped[str | None] = mapped_column(String(500))     # visible para el solicitante
+    internal_priority: Mapped[int] = mapped_column(Integer, default=0)
+    internal_notes: Mapped[str | None] = mapped_column(Text)
+    printer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("printers.id"))
+    process: Mapped[RequestProcess] = mapped_column(_enum(RequestProcess, "request_process"),
+                                                    default=RequestProcess.print_3d, server_default="print_3d")
+    laser_operation: Mapped[LaserOperation | None] = mapped_column(_enum(LaserOperation, "laser_operation"))
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), index=True)
+    # Costeo (solo gestión). Lo estimado lo introduce producción; lo real se registra al terminar.
+    cost_spool_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("spools.id"))
+    est_grams: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
+    est_machine_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    est_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    actual_grams: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
+    actual_machine_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    actual_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+    requester: Mapped[User] = relationship()
+    project: Mapped[Project | None] = relationship()
+    cost_spool: Mapped[Spool | None] = relationship()
+    printer: Mapped[Printer | None] = relationship()
+    files: Mapped[list[PrintRequestFile]] = relationship(
+        back_populates="request", order_by="PrintRequestFile.created_at", cascade="all, delete-orphan")
+    events: Mapped[list[PrintRequestEvent]] = relationship(
+        back_populates="request", order_by="PrintRequestEvent.at", cascade="all, delete-orphan")
+
+
+class PrintRequestFile(Base):
+    """Imagen o modelo adjunto. Se guarda en la base para que el despliegue no dependa
+    de un disco local (funciones sin servidor) y viaje con las copias de seguridad."""
+
+    __tablename__ = "print_request_files"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("print_requests.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(16))        # image | model | document
+    content_type: Mapped[str] = mapped_column(String(80))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    request: Mapped[PrintRequest] = relationship(back_populates="files")
+
+
+class PrintRequestEvent(Base):
+    """Historial de fases que ve el solicitante."""
+
+    __tablename__ = "print_request_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("print_requests.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    status: Mapped[RequestStatus] = mapped_column(_enum(RequestStatus, "request_status"))
+    note: Mapped[str | None] = mapped_column(String(500))
+    by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+
+    request: Mapped[PrintRequest] = relationship(back_populates="events")
+
+
+# ---------------------------------------------------------------- mantenimiento
+
+class MaintenanceKind(str, enum.Enum):
+    preventive = "preventive"
+    corrective = "corrective"
+
+
+class MaintenanceTask(Base):
+    """Tarea periódica por máquina (p. ej. limpiar boquilla cada 30 días)."""
+
+    __tablename__ = "maintenance_tasks"
+    __table_args__ = (CheckConstraint("interval_days between 1 and 3650", name="ck_maint_interval"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    printer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("printers.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    instructions: Mapped[str | None] = mapped_column(Text)
+    interval_days: Mapped[int] = mapped_column(Integer)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    printer: Mapped[Printer] = relationship()
+
+
+class MaintenanceLog(Base):
+    """Registro de lo hecho. Si cumple una tarea, reinicia su plazo."""
+
+    __tablename__ = "maintenance_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    printer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("printers.id", ondelete="CASCADE"), index=True)
+    task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("maintenance_tasks.id", ondelete="SET NULL"), index=True)
+    kind: Mapped[MaintenanceKind] = mapped_column(_enum(MaintenanceKind, "maintenance_kind"))
+    done_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    summary: Mapped[str] = mapped_column(String(200))
+    notes: Mapped[str | None] = mapped_column(Text)
+    cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    downtime_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+
+    printer: Mapped[Printer] = relationship()
+    task: Mapped[MaintenanceTask | None] = relationship()
+    by_user: Mapped[User] = relationship()
