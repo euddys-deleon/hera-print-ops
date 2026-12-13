@@ -1,6 +1,8 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
+ARG HERA_API_URL=http://api:8000
+ENV HERA_API_URL=$HERA_API_URL
 RUN npm ci
 COPY . .
 RUN npm run build
