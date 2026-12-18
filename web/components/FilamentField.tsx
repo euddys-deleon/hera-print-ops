@@ -6,7 +6,10 @@ import { useEffect, useRef } from "react";
   Fondo interactivo del acceso: capas de impresión (líneas horizontales) y una boquilla
   que deposita filamento. La boquilla sigue el puntero; si nadie la mueve, recorre la
   pieza en zigzag como una impresora real. Las capas cercanas se iluminan y se curvan.
-  Con "reducir movimiento" se dibuja una sola vez, sin animación.
+  Con "reducir movimiento" activo en el sistema (Windows lo activa al apagar los efectos
+  de animación, y es habitual en servidores y escritorios remotos) no hay movimiento
+  autónomo ni rastro, pero la boquilla sigue respondiendo al puntero: solo se mueve
+  cuando la persona la mueve, y el dibujo se detiene en cuanto la boquilla se asienta.
 */
 
 const GAP = 9; // separación entre capas (px CSS)
@@ -20,7 +23,8 @@ export default function FilamentField({ className = "" }: { className?: string }
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let reduce = motionQuery.matches;
 
     let w = 0, h = 0, dpr = 1, raf = 0;
     const target = { x: 0, y: 0 };
@@ -50,12 +54,32 @@ export default function FilamentField({ className = "" }: { className?: string }
       target.y = bottom - row * GAP * 3 + Math.sin(t / 900) * 2;
     }
 
-    function draw(t: number) {
+    // Pide un cuadro solo si no hay uno pendiente.
+    function schedule() {
+      if (!raf) raf = requestAnimationFrame(frame);
+    }
+
+    function frame(t: number) {
+      raf = 0;
+      let settled = false;
+      try {
+        settled = draw(t);
+      } catch (err) {
+        // Un error de un cuadro no debe congelar el fondo para siempre.
+        console.error("FilamentField", err);
+      }
+      if (!reduce || !settled) schedule();
+    }
+
+    // Devuelve true cuando la boquilla ya llegó a su destino (solo importa en modo reducido).
+    function draw(t: number): boolean {
       ctx!.clearRect(0, 0, w, h);
+      if (!w || !h) return true;
       const idle = t - lastPointer > 2500;
       if (idle && !reduce) autopilot(t);
       nozzle.x += (target.x - nozzle.x) * 0.12;
       nozzle.y += (target.y - nozzle.y) * 0.12;
+      const settled = Math.abs(target.x - nozzle.x) < 0.3 && Math.abs(target.y - nozzle.y) < 0.3;
 
       // Capas: se curvan y se iluminan cerca de la boquilla.
       const R = Math.min(220, Math.max(w, h) * 0.25);
@@ -77,9 +101,12 @@ export default function FilamentField({ className = "" }: { className?: string }
         ctx!.stroke();
       }
 
-      // Rastro de filamento recién depositado.
-      trail.push({ x: nozzle.x, y: nozzle.y });
-      if (trail.length > TRAIL) trail.shift();
+      // Rastro de filamento recién depositado (no en modo reducido).
+      if (reduce) trail.length = 0;
+      else {
+        trail.push({ x: nozzle.x, y: nozzle.y });
+        if (trail.length > TRAIL) trail.shift();
+      }
       for (let i = 1; i < trail.length; i++) {
         const a = i / trail.length;
         ctx!.strokeStyle = `rgba(255, 110, 196, ${a * 0.9})`;
@@ -99,7 +126,7 @@ export default function FilamentField({ className = "" }: { className?: string }
       ctx!.fillStyle = "#ffe3f3";
       ctx!.beginPath(); ctx!.arc(nozzle.x, nozzle.y, 3, 0, Math.PI * 2); ctx!.fill();
 
-      if (!reduce) raf = requestAnimationFrame(draw);
+      return settled;
     }
 
     function onMove(e: PointerEvent) {
@@ -107,18 +134,27 @@ export default function FilamentField({ className = "" }: { className?: string }
       target.x = e.clientX - r.left;
       target.y = e.clientY - r.top;
       lastPointer = performance.now();
+      schedule();
+    }
+
+    // Si la persona cambia la preferencia con la página abierta, se respeta al momento.
+    function onMotionChange(e: MediaQueryListEvent) {
+      reduce = e.matches;
+      schedule();
     }
 
     resize();
-    const ro = new ResizeObserver(() => { resize(); if (reduce) draw(0); });
+    const ro = new ResizeObserver(() => { resize(); schedule(); });
     ro.observe(canvas);
     const host = canvas.parentElement ?? canvas;
     host.addEventListener("pointermove", onMove);
-    raf = requestAnimationFrame(draw);
+    motionQuery.addEventListener("change", onMotionChange);
+    schedule();
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
       host.removeEventListener("pointermove", onMove);
+      motionQuery.removeEventListener("change", onMotionChange);
     };
   }, []);
 
