@@ -3,6 +3,7 @@
 import PasswordInput from "@/components/PasswordInput";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { useConfirm } from "@/components/Confirm";
 import { can, useSession } from "@/components/Shell";
 import { Button, Field, inputCls, Modal, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -67,13 +68,18 @@ export default function Integrations() {
 // ---------------------------------------------------------------- claves
 
 function KeysPanel({ catalog, keys, onChange }: { catalog: IntegrationCatalog; keys: ApiKey[]; onChange: () => void }) {
+  const confirm = useConfirm();
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const label = (s: string) => catalog.scopes.find((x) => x.scope === s)?.label ?? s;
 
   async function revoke(k: ApiKey) {
-    if (!window.confirm(`¿Revocar la clave «${k.name}»? Las herramientas que la usen dejarán de entrar de inmediato.`)) return;
-    await api(`/integrations/keys/${k.id}/revoke`, { method: "POST" }).catch(() => undefined);
+    if (!(await confirm({ title: `¿Revocar la clave «${k.name}»?`, body: "Las herramientas que la usen dejarán de entrar de inmediato. No se puede deshacer; habría que crear otra.", action: "Revocar clave" }))) return;
+    setError(null);
+    // Si la revocación falla hay que verlo: la clave seguiría abriendo HERA.
+    try { await api(`/integrations/keys/${k.id}/revoke`, { method: "POST" }); }
+    catch (e) { setError(`La clave «${k.name}» sigue activa: ${e instanceof Error ? e.message : "no se pudo revocar"}`); }
     onChange();
   }
 
@@ -84,6 +90,7 @@ function KeysPanel({ catalog, keys, onChange }: { catalog: IntegrationCatalog; k
         <Button variant="primary" onClick={() => { setCreated(null); setCreating(true); }}>Crear clave</Button>
       </div>
       <p className="mt-1 text-sm text-pla-dim">Sirven para la API REST y para el servidor MCP. Nunca pueden crear usuarios, emitir claves ni mover impresoras.</p>
+      {error && <div className="mt-3"><Notice kind="error">{error}</Notice></div>}
       {keys.length === 0 ? (
         <p className="mt-5 text-sm text-pla-dim">Aún no hay claves. Cree una por cada herramienta para poder revocarla por separado.</p>
       ) : (
@@ -202,7 +209,7 @@ function McpPanel({ catalog }: { catalog: IntegrationCatalog }) {
       </ul>
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer text-pla-dim hover:text-pla">Configuración para un cliente MCP</summary>
-        <pre className="mt-2 overflow-x-auto rounded-[4px] bg-plum-950 p-3 text-xs">{config}</pre>
+        <pre className="mt-2 relative overflow-x-auto rounded-[4px] bg-plum-950 p-3 text-xs">{config}</pre>
         <p className="mt-2 text-xs text-plum-400">Sustituya <code>hera_…</code> por la clave. Para la API REST use la misma cabecera.</p>
       </details>
     </div>
@@ -252,6 +259,8 @@ function ConnectionCard({ c, catalog, onChange, onCall, onHistory }:
   { c: Integration; catalog: IntegrationCatalog; onChange: () => void; onCall: () => void; onHistory: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const confirm = useConfirm();
+  const fail = (e: unknown) => setMsg({ ok: false, text: e instanceof Error ? e.message : "No se pudo completar" });
   const evLabel = (e: string) => catalog.events.find((x) => x.event === e)?.label ?? e;
 
   async function test() {
@@ -267,12 +276,12 @@ function ConnectionCard({ c, catalog, onChange, onCall, onHistory }:
     onChange();
   }
   async function toggle() {
-    await api(`/integrations/connections/${c.id}`, { method: "PATCH", json: { enabled: !c.enabled } }).catch(() => undefined);
+    await api(`/integrations/connections/${c.id}`, { method: "PATCH", json: { enabled: !c.enabled } }).catch(fail);
     onChange();
   }
   async function remove() {
-    if (!window.confirm(`¿Eliminar la conexión «${c.name}» y su historial?`)) return;
-    await api(`/integrations/connections/${c.id}`, { method: "DELETE" }).catch(() => undefined);
+    if (!(await confirm({ title: `¿Eliminar la conexión «${c.name}»?`, body: "También se borra su historial de llamadas. No se puede deshacer.", action: "Eliminar conexión" }))) return;
+    await api(`/integrations/connections/${c.id}`, { method: "DELETE" }).catch(fail);
     onChange();
   }
 

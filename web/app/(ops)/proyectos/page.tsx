@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { can, useSession } from "@/components/Shell";
 import ProjectForm from "@/components/ProjectForm";
-import { Button, Modal, Notice } from "@/components/ui";
+import { Button, Empty, Loading, Modal, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
-import { rd } from "@/lib/format";
+import { day, rd } from "@/lib/format";
 import type { Project } from "@/lib/types";
 
 export default function Projects() {
@@ -29,11 +29,11 @@ export default function Projects() {
         </div>
         <Button variant="primary" onClick={() => setOpen(true)}>Nuevo proyecto</Button>
       </header>
-      {error && <div className="mt-5"><Notice kind="error">{error}</Notice></div>}
+      {!rows ? <Loading text="Cargando proyectos…" error={error} onRetry={load} /> : error && <div className="mt-5"><Notice kind="error">{error}</Notice></div>}
       {rows && rows.length === 0 && (
-        <p className="mt-8 rounded-[6px] border border-dashed border-plum-700 p-8 text-center text-pla-dim">
-          Sin proyectos. Cree uno y asígnele solicitudes desde su ficha en la cola.
-        </p>
+        <Empty title="Aún no hay proyectos" action={<Button variant="primary" onClick={() => setOpen(true)}>Crear el primero</Button>}>
+          Después asígnele solicitudes desde la ficha de cada una en la cola.
+        </Empty>
       )}
       <ul className="mt-6 grid gap-4 md:grid-cols-2">
         {(rows ?? []).map((p, i) => (
@@ -42,7 +42,7 @@ export default function Projects() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="truncate text-lg font-medium text-pla">{p.name}</p>
-                  <p className="text-sm text-pla-dim">{p.client ?? "Sin cliente"}{p.due_date ? ` · entrega ${new Date(`${p.due_date}T12:00`).toLocaleDateString("es-DO")}` : ""}</p>
+                  <p className="text-sm text-pla-dim">{p.client ?? "Sin cliente"}{p.due_date ? ` · entrega ${day(p.due_date)}` : ""}</p>
                 </div>
                 <span className="h-cond text-3xl tabular-nums">{p.progress_pct ?? 0}%</span>
               </div>

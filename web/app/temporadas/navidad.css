@@ -1,0 +1,39 @@
+/*
+  Navidad. Solo valores y adornos: nada de aquí cambia la disposición ni el significado de los
+  colores de estado. Se aplica con <html data-temporada="navidad">; borrar este archivo y su
+  @import en globals.css devuelve el tema base intacto.
+
+  Idea: el taller de noche en diciembre. Bombillas cálidas sobre el morado de HERA y una capa
+  de nieve en lo último que se imprimió. El rosa sigue siendo la única acción.
+*/
+:root[data-temporada="navidad"] {
+  --season-warm: #ffcf7a;
+  --season-pine: #58c99c;
+  --season-snow: #f4ecff;
+}
+
+[data-temporada="navidad"] .brand-logo { aspect-ratio: 1419 / 530; background-image: url("/marca/navidad/hera-logo.webp"); }
+[data-temporada="navidad"] .brand-symbol { aspect-ratio: 436 / 512; background-image: url("/marca/navidad/hera-simbolo.webp"); }
+
+/* Luz de bombilla en la columna de navegación y en el escenario del acceso. */
+[data-temporada="navidad"] .side { background-image: radial-gradient(120% 16rem at 30% 0, rgb(255 207 122 / 0.1), transparent 70%); }
+[data-temporada="navidad"] .login-stage {
+  background:
+    radial-gradient(60% 70% at 72% 62%, rgb(255 190 105 / 0.16), transparent 70%),
+    radial-gradient(120% 80% at 10% 0%, rgb(161 35 155 / 0.3), transparent 60%),
+    var(--color-plum-950);
+}
+[data-temporada="navidad"] .nav-link[aria-current="page"]::before { background: linear-gradient(var(--season-warm), var(--color-accent)); }
+
+/* La última capa depositada queda nevada. */
+[data-temporada="navidad"] .layer-on:not(:has(+ .layer-on)) { background: var(--season-snow); }
+[data-temporada="navidad"] .loading-layers i:last-child { background: var(--season-snow); }
+
+[data-temporada="navidad"] .notice-ok::before { content: "✦"; color: var(--season-warm); }
+
+[data-temporada="navidad"] .empty-base { display: none; }
+[data-temporada="navidad"] .empty-navidad { display: inline; }
+
+.bulb { animation: bulb 4.5s ease-in-out infinite; }
+@keyframes bulb { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .bulb { animation: none; } }

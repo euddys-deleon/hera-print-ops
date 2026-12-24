@@ -79,3 +79,9 @@ export const MOVEMENT: Record<string, string> = {
   waste: "Desperdicio",
   recovery: "Recuperado",
 };
+
+/** Fecha de hoy en el taller (AAAA-MM-DD), para límites de campos de fecha. */
+export const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santo_Domingo" }).format(new Date());
+
+/** Una fecha sin hora (AAAA-MM-DD) tal cual, sin desplazarla por la zona horaria. */
+export const day = (iso: string) => new Date(`${iso}T12:00`).toLocaleDateString("es-DO");

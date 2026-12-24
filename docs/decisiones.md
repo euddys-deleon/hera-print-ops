@@ -52,3 +52,17 @@
 - **Programación:** endpoint `POST /api/sync/run` protegido por token. En la nube gratuita se dispara con `pg_cron` + `pg_net` de Supabase cada minuto (las tareas programadas de Vercel en el plan gratuito no sirven para intervalos cortos); en el servidor propio, con cron del sistema.
 - **Coste:** ~1 440 invocaciones diarias de la API en Vercel (dentro del plan gratuito); sin coste en Supabase.
 - **Estado:** implementado; falta conocer la herramienta real para dejarla configurada.
+
+## ADR-0010 — Temas de temporada
+- **Contexto:** el responsable pidió una actualización navideña, también en el logotipo e iconos, fácil de quitar y sin perder el tema base.
+- **Decisión:** una temporada es una capa: el atributo `data-temporada` en `<html>`, una hoja en `web/app/temporadas/` y una carpeta en `web/public/marca/`. `web/proxy.ts` decide en cada visita con `HERA_SEASON` y sirve el favicon, los iconos y el manifiesto que correspondan desde las mismas direcciones. El tema base no se modifica.
+- **Impacto:** añadir otra temporada es añadir una regla de fechas en `web/lib/season.ts`, una hoja y una carpeta de imágenes. El original del dibujo editable está en `docs/marca/hera-logo-navidad.svg` y los iconos que entregó el responsable, en `web/public/marca/original/`.
+
+## ADR-0011 — Límite de intentos y dirección del cliente
+- **Contexto:** `X-Forwarded-For` se aceptaba sin comprobar quién la enviaba, así que cambiarla en cada intento anulaba el límite de acceso.
+- **Decisión:** la cabecera se ignora salvo que se declare cuántos proxies propios hay (`HERA_TRUSTED_PROXY_HOPS`), y se lee desde el final. Uvicorn arranca con `--no-proxy-headers`, porque si no aplica su propia confianza. Además hay un tope por cuenta (10) que no depende de la dirección.
+- **Contrapartida:** quien conozca un correo puede bloquear ese acceso unos minutos con intentos fallidos. Se acepta frente a permitir adivinar contraseñas sin límite.
+
+## ADR-0012 — Política de contenido con scripts en línea
+- **Decisión:** las páginas llevan CSP con `script-src 'self' 'unsafe-inline'`. Una política con `nonce` obligaría a generar cada página en el servidor y se perderían las páginas estáticas.
+- **Impacto:** limita destinos de red, marcos, formularios y objetos, pero no frena por sí sola un script inyectado en línea. La defensa principal sigue siendo que React escapa el contenido y que no se usa HTML del usuario.

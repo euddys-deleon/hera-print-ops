@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import MachineVisual from "@/components/MachineVisual";
 import { channelColorsOf, PrinterForm, useSpoolColors } from "@/components/PrinterDetail";
 import { can, useSession } from "@/components/Shell";
-import { Button, Modal, Notice } from "@/components/ui";
+import { Button, Empty, Loading, Modal, StaleNotice } from "@/components/ui";
 import { api } from "@/lib/api";
 import { stateOf } from "@/lib/format";
 import type { Printer } from "@/lib/types";
@@ -18,11 +18,9 @@ export default function Printers() {
   const spoolColors = useSpoolColors();
 
   const load = useCallback(() => {
-    api<Printer[]>("/printers").then(setPrinters).catch((e) => setError(e.message));
+    api<Printer[]>("/printers").then((p) => { setPrinters(p); setError(null); }).catch((e) => setError(e.message));
   }, []);
   useEffect(load, [load]);
-
-  if (error) return <Notice kind="error">{error}</Notice>;
 
   return (
     <div className="max-w-6xl">
@@ -31,15 +29,13 @@ export default function Printers() {
         {can(session, "printers:manage") && <Button variant="primary" onClick={() => setAdding(true)}>Registrar impresora</Button>}
       </header>
 
+      {printers && <StaleNotice error={error} onRetry={load} />}
       {!printers ? (
-        <p className="mt-8 text-pla-dim" aria-busy="true">Cargando impresoras…</p>
+        <Loading text="Cargando impresoras…" error={error} onRetry={load} />
       ) : printers.length === 0 ? (
-        <div className="mt-10 max-w-lg border-t border-plum-700 pt-6">
-          <p className="h-cond text-2xl">Aún no hay impresoras</p>
-          <p className="mt-2 text-pla-dim">
-            Registre la Adventurer 5M Pro con su IP, número de serie y check code (pantalla de red de la impresora) y pruebe la conexión.
-          </p>
-        </div>
+        <Empty title="Aún no hay impresoras" action={can(session, "printers:manage") && <Button variant="primary" onClick={() => setAdding(true)}>Registrar la primera</Button>}>
+          Necesita su IP, número de serie y check code, que aparecen en la pantalla de red de la impresora. Después pruebe la conexión.
+        </Empty>
       ) : (
         <ul className="mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
           {printers.map((p) => {

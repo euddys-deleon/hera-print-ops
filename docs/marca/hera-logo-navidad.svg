@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="478" viewBox="0 -52 1419 530"><defs>
+<linearGradient id="gorro" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f0385c"/><stop offset=".55" stop-color="#cf1740"/><stop offset="1" stop-color="#8d0b30"/></linearGradient>
+<linearGradient id="piel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9c9ea"/></linearGradient>
+<radialGradient id="baya" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff0c4"/><stop offset=".45" stop-color="#ffc75c"/><stop offset="1" stop-color="#d98a1c"/></radialGradient>
+</defs><image href="../../web/public/marca/hera-logo.png" width="1280" height="478"/>
+<path d="M141 226 C139 212 150 205 163 207 C172 198 190 199 200 205 C214 196 236 197 247 204 C262 198 283 200 293 206 C308 203 322 210 321 222 C322 233 311 234 307 227 C302 222 295 224 293 230 C290 238 279 237 277 229 C268 222 252 223 246 228 C240 238 226 237 223 229 C212 223 192 223 186 228 C181 236 170 235 167 228 C160 223 154 224 151 230 C147 235 141 232 141 226Z" fill="url(#piel)"/>
+<g><circle cx="291" cy="169" r="8.5" fill="url(#baya)"/><circle cx="307" cy="176" r="8.5" fill="url(#baya)"/><circle cx="303" cy="160" r="8.5" fill="url(#baya)"/></g>
+<g transform="translate(266 52) rotate(-38) scale(0.62)">
+<path d="M-50 2 C-48 -52 -22 -96 22 -100 C58 -103 82 -80 84 -46 C72 -62 58 -66 48 -60 C52 -40 52 -18 50 2 Z" fill="url(#gorro)"/>
+<path d="M48 -60 C40 -72 26 -78 12 -76 C30 -66 38 -40 36 -2 L50 0 C52 -18 52 -40 48 -60Z" fill="#6d0626" opacity=".38"/>
+<circle cx="85" cy="-36" r="17" fill="url(#piel)"/>
+<path d="M-56 -10 C-40 -18 40 -18 56 -10 C66 -5 66 14 56 19 C40 26 -40 26 -56 19 C-66 14 -66 -5 -56 -10Z" fill="url(#piel)"/></g><g fill="url(#piel)">
+<path d="M489 176 C488 166 496 163 505 165 C514 160 528 161 536 165 C545 163 552 168 550 177 C549 185 541 185 539 179 C532 175 526 177 523 182 C519 188 512 186 510 180 C504 177 499 178 497 182 C494 185 489 182 489 176Z"/>
+<path d="M925 220 C925 210 936 207 948 209 C968 203 1000 204 1022 206 C1036 204 1050 206 1066 209 C1074 210 1076 218 1070 222 C1064 225 1060 220 1052 220 C1046 228 1036 228 1031 221 C1012 217 992 218 984 222 C978 230 966 229 963 222 C952 219 944 221 940 226 C935 231 925 228 925 220Z" transform="translate(1040 216) scale(.62) translate(-1010 -216)"/></g></svg>

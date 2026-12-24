@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 
 export const inputCls =
-  "mt-1 w-full rounded-[4px] border border-plum-700 bg-plum-850 px-3 py-2 text-pla placeholder:text-plum-500";
+  "mt-1 w-full rounded-[4px] border border-plum-700 bg-plum-850 px-3 py-2 text-pla placeholder:text-plum-400/80";
 
 export function Field({ label, hint, children, className = "" }: { label: string; hint?: string; children: React.ReactNode; className?: string }) {
   return (
@@ -42,7 +42,8 @@ export function Button({ variant = "quiet", onPointerDown, ...props }: React.But
   );
 }
 
-export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
+export function Modal({ open, onClose, title, size = "md", children }:
+  { open: boolean; onClose: () => void; title: string; size?: "sm" | "md"; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -52,20 +53,57 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   }, [open]);
   return (
     <dialog ref={ref} onClose={onClose} aria-label={title}
-      className="m-auto w-[min(44rem,calc(100vw-2rem))] rounded-[6px] border border-plum-700 bg-plum-900 p-0 text-pla">
-      <div className="flex items-center justify-between border-b border-plum-700 px-6 py-4">
+      className={`m-auto ${size === "sm" ? "w-[min(27rem,calc(100vw-2rem))]" : "w-[min(44rem,calc(100vw-2rem))]"} rounded-[6px] border border-plum-700 bg-plum-900 p-0 text-pla`}>
+      <div className="flex items-center justify-between gap-3 border-b border-plum-700 py-3 pl-5 pr-3 sm:pl-6">
         <h2 className="h-cond text-2xl">{title}</h2>
-        <button onClick={onClose} className="px-2 text-2xl leading-none text-plum-400 hover:text-pla" aria-label="Cerrar">×</button>
+        <button onClick={onClose} className="grid size-10 shrink-0 place-items-center rounded-[4px] text-2xl leading-none text-plum-400 hover:bg-plum-850 hover:text-pla" aria-label="Cerrar">×</button>
       </div>
-      <div className="max-h-[75dvh] overflow-y-auto px-6 py-5">{open && children}</div>
+      <div className="max-h-[75dvh] overflow-y-auto px-5 py-5 sm:px-6">{open && children}</div>
     </dialog>
   );
 }
 
 export function Notice({ kind, children }: { kind: "error" | "ok"; children: React.ReactNode }) {
   return (
-    <p role={kind === "error" ? "alert" : "status"} className={`text-sm ${kind === "error" ? "text-fault" : "text-ok"}`}>
+    <p role={kind === "error" ? "alert" : "status"} className={`text-sm ${kind === "error" ? "text-fault" : "notice-ok text-ok"}`}>
       {children}
     </p>
+  );
+}
+
+/** Aviso discreto de una pantalla que se actualiza sola: lo que se ve sigue siendo válido, pero no es lo último. */
+export function StaleNotice({ error, onRetry }: { error: string | null; onRetry: () => void }) {
+  if (!error) return null;
+  return (
+    <p role="status" className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 border-l-2 border-pause pl-3 text-sm text-pla-dim">
+      <span>No se pudo actualizar: {error}</span>
+      <button onClick={onRetry} className="py-1 text-pla underline underline-offset-4 hover:text-accent">Reintentar</button>
+    </p>
+  );
+}
+
+/** Primera carga de una pantalla: espera o, si falla, el motivo y cómo seguir. */
+export function Loading({ text, error, onRetry }: { text: string; error?: string | null; onRetry?: () => void }) {
+  if (!error) return <p className="mt-8 text-pla-dim" role="status" aria-busy="true">{text}</p>;
+  return (
+    <div className="mt-8 max-w-lg" role="alert">
+      <p className="text-fault">{error}</p>
+      {onRetry && <Button className="mt-3" onClick={onRetry}>Reintentar</Button>}
+    </div>
+  );
+}
+
+/** Pantalla sin contenido: qué irá aquí y cómo empezar. El dibujo es una bandeja de impresión vacía; en Navidad, un regalo. */
+export function Empty({ title, children, action }: { title: string; children?: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <div className="mt-8 flex flex-col items-center rounded-[6px] border border-dashed border-plum-700 px-6 py-10 text-center">
+      <svg aria-hidden viewBox="0 0 64 48" width="64" height="48" fill="none" stroke="var(--color-plum-400)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <g className="empty-base"><path d="M6 42h52M14 36h36" /><path d="M32 6v12m-5 0h10l-3 6h-4z" stroke="var(--color-accent)" /></g>
+        <g className="empty-navidad"><path d="M14 22h36v20H14zM11 15h42v7H11z" /><path d="M32 15v27M32 15c-3-9-14-10-14-4 0 4 8 4 14 4 6 0 14 0 14-4 0-6-11-5-14 4z" stroke="var(--season-warm)" /></g>
+      </svg>
+      <p className="h-cond mt-4 text-2xl">{title}</p>
+      {children && <div className="mt-2 max-w-md text-pla-dim">{children}</div>}
+      {action && <div className="mt-5">{action}</div>}
+    </div>
   );
 }

@@ -3,6 +3,7 @@
 import PasswordInput from "@/components/PasswordInput";
 import { useEffect, useState } from "react";
 import MachineVisual from "@/components/MachineVisual";
+import { useConfirm } from "@/components/Confirm";
 import { can, useSession } from "@/components/Shell";
 import { Button, Field, inputCls, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -31,6 +32,7 @@ export const channelColorsOf = (p: Printer, colors: Record<string, string>) =>
 
 export function PrinterDetail({ printer: p, spoolColors, onChange, onEdit, onDeactivated }:
   { printer: Printer; spoolColors: Record<string, string>; onChange: () => void; onEdit: () => void; onDeactivated?: () => void }) {
+  const confirm = useConfirm();
   const session = useSession();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -53,8 +55,9 @@ export function PrinterDetail({ printer: p, spoolColors, onChange, onEdit, onDea
   }
 
   async function deactivate() {
-    if (!window.confirm(`¿Desactivar ${p.name}? Se conserva su historial.`)) return;
-    await api(`/printers/${p.id}`, { method: "DELETE" }).catch(() => undefined);
+    if (!(await confirm({ title: `¿Desactivar ${p.name}?`, body: "Deja de aparecer en el taller y se liberan sus bobinas. Su historial se conserva.", action: "Desactivar" }))) return;
+    try { await api(`/printers/${p.id}`, { method: "DELETE" }); }
+    catch (e) { setResult({ ok: false, message: e instanceof Error ? e.message : "No se pudo desactivar" }); return; }
     if (onDeactivated) onDeactivated(); else onChange();
   }
 

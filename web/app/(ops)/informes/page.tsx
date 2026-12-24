@@ -19,7 +19,7 @@ export default function Reports() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api<ReportSummary>(`/reports/summary?days=${days}`).then(setData).catch((e) => setError(e.message));
+    api<ReportSummary>(`/reports/summary?days=${days}`).then((d) => { setData(d); setError(null); }).catch((e) => setError(e.message));
   }, [days]);
 
   if (!can(session, "reports:view")) return <Notice kind="error">Los informes son para producción y administración.</Notice>;
@@ -36,7 +36,7 @@ export default function Reports() {
           <div className="flex gap-1 rounded-[4px] border border-plum-700 p-1 text-sm" role="group" aria-label="Periodo">
             {PERIODS.map(([d, t]) => (
               <button key={d} onClick={() => setDays(d)} aria-pressed={days === d}
-                className={`rounded-[3px] px-3 py-1 ${days === d ? "bg-plum-800 text-pla" : "text-pla-dim hover:text-pla"}`}>{t}</button>
+                className={`rounded-[3px] px-3 py-1.5 ${days === d ? "bg-plum-800 text-pla" : "text-pla-dim hover:text-pla"}`}>{t}</button>
             ))}
           </div>
           <a href={`/api/reports/requests.csv?days=${days}`} className="btn rounded-[4px] border border-plum-700 px-3 py-1.5 text-sm hover:border-plum-500">
@@ -87,7 +87,7 @@ export default function Reports() {
           {data.companies && data.companies.length > 0 && (
             <section className="mt-6 rounded-[6px] border border-plum-700 p-5">
               <h2 className="font-semibold">Por empresa <span className="text-xs font-normal text-plum-400">(privado)</span></h2>
-              <div className="mt-3 overflow-x-auto">
+              <div className="mt-3 relative overflow-x-auto">
                 <table className="w-full min-w-[30rem] text-sm">
                   <thead className="text-left text-pla-dim"><tr><th className="py-2 font-normal">Empresa</th>
                     <th className="py-2 text-right font-normal">Recibidas</th><th className="py-2 text-right font-normal">Entregadas</th>
@@ -176,29 +176,27 @@ function WeekBars({ data }: { data: ReportSummary["weekly"] }) {
   if (!data.length) return <p className="mt-4 text-sm text-plum-400">Sin movimiento en el periodo.</p>;
   const max = Math.max(1, ...data.flatMap((w) => [w.created, w.delivered]));
   const h = 160;
+  const shown = data[hover ?? data.length - 1];
   return (
-    <div className="relative mt-4">
-      <div className="flex h-[160px] items-end gap-3 border-b border-plum-700 overflow-x-auto" role="img"
-        aria-label={`Solicitudes por semana: ${data.map((w) => `${w.week}, ${w.created} recibidas y ${w.delivered} entregadas`).join("; ")}`}>
+    <div className="mt-3">
+      <p className="text-sm text-pla-dim"><span className="text-pla">{shown.week}</span>: {shown.created} recibidas, {shown.delivered} entregadas</p>
+      <div className="mt-3 relative overflow-x-auto"><div className="min-w-fit">
+      <div className="flex h-[160px] items-end gap-3 border-b border-plum-700" role="group" aria-label="Solicitudes por semana">
         {data.map((w, i) => (
-          <div key={w.week} className="flex min-w-[2.5rem] flex-1 flex-col items-center"
-            onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
-            <div className="flex h-[160px] w-full items-end justify-center gap-[2px]">
+          <button key={w.week} type="button" className="flex min-w-[2.5rem] flex-1 flex-col items-center rounded-t-[4px] hover:bg-plum-850"
+            aria-label={`${w.week}: ${w.created} recibidas y ${w.delivered} entregadas`} onClick={() => setHover(i)}
+            onFocus={() => setHover(i)} onBlur={() => setHover(null)} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+            <span className="flex h-[160px] w-full items-end justify-center gap-[2px]">
               <span className="w-3 rounded-t-[4px]" style={{ height: `${(w.created / max) * h}px`, background: C_CREATED }} />
               <span className="w-3 rounded-t-[4px]" style={{ height: `${(w.delivered / max) * h}px`, background: C_DELIVERED }} />
-            </div>
-            {hover === i && (
-              <div className="pointer-events-none absolute -top-2 z-10 -translate-y-full rounded-[4px] border border-plum-700 bg-plum-950 px-2.5 py-1.5 text-xs shadow-lg">
-                <p className="text-pla">{w.week}</p>
-                <p className="text-pla-dim">{w.created} recibidas · {w.delivered} entregadas</p>
-              </div>
-            )}
-          </div>
+            </span>
+          </button>
         ))}
       </div>
-      <div className="mt-1 flex gap-3 overflow-hidden text-[0.7rem] text-plum-400">
+      <div className="mt-1 flex gap-3 text-[0.7rem] text-plum-400">
         {data.map((w) => <span key={w.week} className="min-w-[2.5rem] flex-1 text-center">{w.week.slice(5)}</span>)}
       </div>
+      </div></div>
     </div>
   );
 }

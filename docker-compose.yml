@@ -24,6 +24,8 @@ services:
       HERA_PUBLIC_URL: ${HERA_PUBLIC_URL:?definir en .env}
       HERA_OUTBOUND_ALLOW_PRIVATE: ${HERA_OUTBOUND_ALLOW_PRIVATE:-false}
       HERA_SYNC_TOKEN: ${HERA_SYNC_TOKEN:-}
+      HERA_TRUSTED_PROXY_HOPS: ${HERA_TRUSTED_PROXY_HOPS:-0}
+      HERA_TIMEZONE: ${HERA_TIMEZONE:-America/Santo_Domingo}
     depends_on:
       db:
         condition: service_healthy
@@ -33,6 +35,7 @@ services:
     build: ./web
     environment:
       HERA_API_URL: http://api:8000
+      HERA_SEASON: ${HERA_SEASON:-auto}
     ports:
       - "3000:3000"
     depends_on: [api]

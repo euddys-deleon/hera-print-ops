@@ -170,7 +170,7 @@ def register(body: RegisterIn, request: Request, response: Response, bearer: boo
     register_limiter.fail(ip)
     email = str(body.email).strip().lower()
     if db.scalar(select(User.id).where(User.email == email)) is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Ya existe una cuenta con ese correo. Use «¿Olvidaste tu contraseña?»")
+        raise HTTPException(status.HTTP_409_CONFLICT, "Ya existe una cuenta con ese correo. Use «¿Olvidó su contraseña?»")
     user = User(email=email, full_name=body.full_name, password_hash=hash_password(body.password),
                 role=Role.requester, company=body.company, job_title=body.job_title, department=body.department)
     db.add(user)
@@ -186,7 +186,7 @@ def register(body: RegisterIn, request: Request, response: Response, bearer: boo
 
 
 RECOVERY_MSG = ("Si la cuenta existe y está activa, la administración recibió la solicitud. "
-                "Te entregarán una contraseña temporal por un canal seguro.")
+                "Le entregarán una contraseña temporal por un canal seguro.")
 recovery_limiter = LoginRateLimiter(3, 900)
 
 

@@ -1,32 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import MachineVisual from "@/components/MachineVisual";
+import { useCallback } from "react";
+import MachineVisual, { photoFor } from "@/components/MachineVisual";
+import { LayerGauge, STATUS_LABEL } from "@/components/RequestBits";
+import { useSeason } from "@/components/Season";
 import { can, useSession } from "@/components/Shell";
+import { Loading, StaleNotice } from "@/components/ui";
 import { api } from "@/lib/api";
 import { grams, kg, rd, stateOf, when } from "@/lib/format";
+import { usePoll } from "@/lib/poll";
+import { seasonGreeting } from "@/lib/season";
 import type { Dashboard, Printer } from "@/lib/types";
 
 export default function Panel() {
   const session = useSession();
-  const [data, setData] = useState<Dashboard | null>(null);
-  const [printers, setPrinters] = useState<Printer[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const season = useSeason();
+  const seePrinters = can(session, "printers:view");
+  const load = useCallback(async () => {
+    const [data, printers] = await Promise.all([
+      api<Dashboard>("/dashboard"), seePrinters ? api<Printer[]>("/printers") : Promise.resolve(null)]);
+    return { data, printers };
+  }, [seePrinters]);
+  const { data: view, error, reload } = usePoll(load);
 
-  useEffect(() => {
-    const load = () => {
-      api<Dashboard>("/dashboard").then(setData).catch((e) => setError(e.message));
-      if (can(session, "printers:view")) api<Printer[]>("/printers").then(setPrinters).catch(() => setPrinters([]));
-    };
-    load();
-    const t = setInterval(load, 30_000);
-    return () => clearInterval(t);
-  }, [session]);
+  if (!view) return <Loading text="Cargando el estado del departamento…" error={error} onRetry={reload} />;
 
-  if (error) return <p role="alert" className="text-fault">{error}</p>;
-  if (!data) return <p className="text-pla-dim" aria-busy="true">Cargando el estado del departamento…</p>;
-
+  const { data, printers } = view;
+  const q = data.requests;
   const m = data.materials;
   const maxMat = Math.max(1, ...m.by_material.map((x) => Number(x.remaining_g)));
   const last30 = data.economics.last_30_days;
@@ -34,15 +35,58 @@ export default function Panel() {
   return (
     <div className="max-w-6xl space-y-10">
       <header className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="h-cond text-4xl">Estado del departamento</h1>
+        <div>
+          <h1 className="h-cond text-4xl">Estado del departamento</h1>
+          {season && <p className="mt-1 text-[var(--season-warm)]">{seasonGreeting(new Date())}</p>}
+        </div>
         <p className="text-sm text-plum-400">Actualizado {when(data.generated_at)}</p>
       </header>
+      <StaleNotice error={error} onRetry={reload} />
+
+      {q.available && (
+        <section aria-labelledby="cola">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 id="cola" className="h-cond text-xl">Cola de producción</h2>
+            <Link href="/cola" className="py-1 text-sm text-pla-dim underline-offset-4 hover:underline">Abrir la cola</Link>
+          </div>
+          <dl className="mt-3 grid grid-cols-2 border-y border-plum-700 sm:grid-cols-4">
+            {([["Por decidir", q.to_decide, "text-service"], ["En cola", q.queued, "text-pause"], ["En producción", q.in_production, "text-accent"],
+              ["Para entregar", q.ready, "text-ok"]] as const).map(([k, v, tone]) => (
+              <div key={k} className="flex items-baseline justify-between gap-3 py-3 pr-5 sm:block sm:py-4">
+                <dt className="text-sm text-pla-dim">{k}</dt>
+                <dd className={`h-cond text-4xl tabular-nums ${v ? tone : "text-plum-500"}`}>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          {q.late > 0 && (
+            <p className="mt-3 text-sm text-fault">{q.late === 1 ? "1 solicitud pasó la fecha en que la necesitaban." : `${q.late} solicitudes pasaron la fecha en que las necesitaban.`}</p>
+          )}
+          {q.running.length > 0 && (
+            <ul className="mt-4 grid gap-x-8 gap-y-1 md:grid-cols-2">
+              {q.running.map((r) => (
+                <li key={r.id}>
+                  <Link href={`/solicitudes/${r.id}`} className="-mx-2 flex items-center gap-4 rounded-[4px] px-2 py-2 hover:bg-plum-850">
+                    <LayerGauge pct={r.progress_pct} size="sm" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{r.title}</span>
+                      <span className="block truncate text-sm text-pla-dim">{r.printer_name ?? "Sin máquina asignada"}</span>
+                    </span>
+                    <span className="text-right text-sm text-pla-dim">
+                      {r.status === "printing" ? <span className="h-cond block text-2xl tabular-nums text-pla">{r.progress_pct}%</span> : STATUS_LABEL[r.status]}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {printers && (
         <section aria-labelledby="maq">
           <div className="flex items-baseline justify-between">
             <h2 id="maq" className="h-cond text-xl">Máquinas</h2>
-            <Link href="/impresoras" className="text-sm text-pla-dim underline-offset-4 hover:underline">Ver centro de impresoras</Link>
+            <Link href="/impresoras" className="py-1 text-sm text-pla-dim underline-offset-4 hover:underline">Ver centro de impresoras</Link>
           </div>
           {printers.length === 0 ? (
             <p className="mt-3 text-pla-dim">No hay impresoras registradas. Regístrelas en el centro de impresoras.</p>
@@ -52,9 +96,14 @@ export default function Panel() {
                 const st = stateOf(p.display_state);
                 const pr = p.last_snapshot?.progress;
                 return (
-                  <li key={p.id} className="border-t border-plum-700 pt-3">
-                    <MachineVisual printer={p} />
-                    <p className="mt-2 font-semibold">{p.name}</p>
+                  <li key={p.id} className="min-w-0">
+                    <Link href={`/impresoras/${p.id}`} className="group block">
+                      {/* Misma altura para todas: las fotos tienen proporciones muy distintas. */}
+                      <span className="flex h-40 items-end border-b border-plum-700 pb-2 md:h-44">
+                        <span className="block w-full" style={{ maxWidth: maxWidthOf(p) }}><MachineVisual printer={p} /></span>
+                      </span>
+                      <span className="mt-2 block truncate font-semibold group-hover:text-accent">{p.name}</span>
+                    </Link>
                     <p className={`text-sm ${st.tone.split(" ")[0]}`}>
                       {st.label}
                       {p.display_state === "printing" && pr != null && ` · ${Math.round(pr * 100)} %`}
@@ -70,9 +119,9 @@ export default function Panel() {
       <div className="grid gap-10 lg:grid-cols-[3fr_2fr]">
         <section aria-labelledby="mat">
           <h2 id="mat" className="h-cond text-xl">Materiales</h2>
-          <dl className="mt-4 grid grid-cols-3 gap-4 border-y border-plum-700 py-4">
+          <dl className="mt-4 grid grid-cols-2 gap-4 border-y sm:grid-cols-3 border-plum-700 py-4">
             <div>
-              <dt className="text-sm text-pla-dim">Disponible para nuevos trabajos</dt>
+              <dt className="text-sm text-pla-dim">Disponible</dt>
               <dd className="h-cond mt-1 text-3xl text-pla">{kg(m.available_g)}</dd>
             </div>
             <div>
@@ -140,9 +189,9 @@ export default function Panel() {
               </dd>
             </div>
           </dl>
-          <p className="mt-4 text-sm text-plum-400">
-            Trabajos, solicitudes y costo por proyecto se calcularán cuando exista la cola de producción (fase 2).
-          </p>
+          {can(session, "reports:view") && (
+            <p className="mt-3 text-sm"><Link href="/informes" className="py-1 text-pla-dim underline-offset-4 hover:underline">Costo de lo entregado, en Informes</Link></p>
+          )}
         </section>
       </div>
 
@@ -152,10 +201,10 @@ export default function Panel() {
           <p className="mt-3 text-pla-dim">Sin actividad registrada.</p>
         ) : (
           <ol className="mt-3 divide-y divide-plum-800">
-            {data.activity.map((a) => (
-              <li key={a.id} className="grid grid-cols-[8.5rem_1fr] gap-4 py-2 text-sm">
+            {collapse(data.activity).map(({ a, times }) => (
+              <li key={a.id} className="grid gap-x-4 py-2 text-sm sm:grid-cols-[9rem_1fr]">
                 <time className="text-plum-400" dateTime={a.at}>{when(a.at)}</time>
-                <span>{a.summary}</span>
+                <span>{a.summary}{times > 1 && <span className="text-plum-400">, {times} veces</span>}</span>
               </li>
             ))}
           </ol>
@@ -163,4 +212,21 @@ export default function Panel() {
       </section>
     </div>
   );
+}
+
+/** Junta entradas seguidas idénticas (p. ej. varios intentos de acceso fallidos). */
+function collapse(rows: Dashboard["activity"]) {
+  const out: { a: Dashboard["activity"][number]; times: number }[] = [];
+  for (const a of rows) {
+    const last = out.at(-1);
+    if (last && last.a.summary === a.summary) last.times++;
+    else out.push({ a, times: 1 });
+  }
+  return out;
+}
+
+/** Ancho con el que la foto de la máquina cabe en la altura común de la fila. */
+function maxWidthOf(p: Printer): string {
+  const photo = photoFor(p);
+  return photo ? `${(9.5 * photo.w) / photo.h}rem` : "9rem";
 }

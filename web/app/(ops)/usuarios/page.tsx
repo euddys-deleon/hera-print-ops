@@ -2,6 +2,7 @@
 
 import PasswordInput from "@/components/PasswordInput";
 import { useCallback, useEffect, useState } from "react";
+import { useConfirm } from "@/components/Confirm";
 import { can, useSession } from "@/components/Shell";
 import { Button, Field, inputCls, Modal, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -20,6 +21,7 @@ const roleLabel = (r: Role) => ROLES.find((x) => x.value === r)?.label ?? r;
 type Dialog = { mode: "new" } | { mode: "edit"; user: ManagedUser } | { mode: "password"; user: ManagedUser } | null;
 
 export default function Users() {
+  const confirm = useConfirm();
   const session = useSession();
   const [users, setUsers] = useState<ManagedUser[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,17 +37,15 @@ export default function Users() {
   useEffect(load, [load]);
 
   if (!can(session, "users:manage")) return <Notice kind="error">Solo administración gestiona usuarios.</Notice>;
-  if (error) return <Notice kind="error">{error}</Notice>;
-
   const shown = (users ?? []).filter((u) => filter === "all" || u.is_active);
-  const done = (msg: string) => { setDialog(null); setFlash(msg); load(); };
+  const done = (msg: string) => { setDialog(null); setError(null); setFlash(msg); load(); };
 
   async function toggle(u: ManagedUser) {
-    const verb = u.is_active ? "Desactivar" : "Reactivar";
-    if (u.is_active && !window.confirm(`¿Desactivar a ${u.full_name}? Se cierran sus sesiones y no podrá entrar. Su historial se conserva.`)) return;
+    if (u.is_active && !(await confirm({ title: `¿Desactivar a ${u.full_name}?`, body: "Se cierran sus sesiones y no podrá entrar. Su historial se conserva y puede reactivar la cuenta.", action: "Desactivar" }))) return;
     try {
       await api(`/users/${u.id}`, { method: "PATCH", json: { is_active: !u.is_active } });
-      setFlash(`${verb === "Desactivar" ? "Desactivado" : "Reactivado"}: ${u.full_name}`);
+      setError(null);
+      setFlash(`${u.is_active ? "Desactivado" : "Reactivado"}: ${u.full_name}`);
     } catch (e) {
       setFlash(null);
       setError(e instanceof Error ? e.message : "No se pudo cambiar el estado");
@@ -54,8 +54,10 @@ export default function Users() {
   }
 
   async function closeSessions(u: ManagedUser) {
-    const r = await api<{ closed: number }>(`/users/${u.id}/revoke-sessions`, { method: "POST" });
-    setFlash(`Sesiones cerradas de ${u.full_name}: ${r.closed}`);
+    try {
+      const r = await api<{ closed: number }>(`/users/${u.id}/revoke-sessions`, { method: "POST" });
+      setFlash(`Sesiones cerradas de ${u.full_name}: ${r.closed}`);
+    } catch (e) { setFlash(null); setError(e instanceof Error ? e.message : "No se pudieron cerrar las sesiones"); }
     load();
   }
 
@@ -71,6 +73,7 @@ export default function Users() {
         <Button variant="primary" onClick={() => setDialog({ mode: "new" })}>Añadir usuario</Button>
       </header>
 
+      {error && <div className="mt-5"><Notice kind="error">{error}</Notice></div>}
       {flash && <div className="mt-5"><Notice kind="ok">{flash}</Notice></div>}
 
       {recovery.length > 0 && (
@@ -106,9 +109,9 @@ export default function Users() {
       {!users ? (
         <p className="mt-6 text-pla-dim" aria-busy="true">Cargando usuarios…</p>
       ) : (
-        <div className="mt-4 overflow-x-auto rounded-[6px] border border-plum-700">
-          <table className="w-full min-w-[46rem] text-sm">
-            <thead className="bg-plum-900 text-left text-pla-dim">
+        <div className="mt-4 relative overflow-x-auto rounded-[6px] border border-plum-700">
+          <table className="w-full text-sm max-md:block md:min-w-[46rem]">
+            <thead className="max-md:sr-only bg-plum-900 text-left text-pla-dim">
               <tr>
                 <th className="px-4 py-3 font-normal">Persona</th>
                 <th className="px-4 py-3 font-normal">Rol</th>
@@ -117,22 +120,22 @@ export default function Users() {
                 <th className="px-4 py-3 font-normal"><span className="sr-only">Acciones</span></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-md:block">
               {shown.map((u) => {
                 const me = u.id === session?.user.id;
                 return (
-                  <tr key={u.id} className={`border-t border-plum-800 ${u.is_active ? "" : "text-plum-400"}`}>
-                    <td className="px-4 py-3">
+                  <tr key={u.id} className={`max-md:block max-md:px-4 max-md:py-4 border-t border-plum-800 ${u.is_active ? "" : "text-plum-400"}`}>
+                    <td className="px-4 py-3 max-md:block max-md:p-0">
                       <p className="font-medium text-pla">{u.full_name}{me && <span className="ml-2 text-xs text-accent-soft">usted</span>}</p>
                       <p className="text-xs text-pla-dim">{u.email}{u.department && ` · ${u.department}`}</p>
                       {(u.company || u.job_title) && <p className="text-xs text-plum-400">{[u.job_title, u.company].filter(Boolean).join(", ")}</p>}
                       {!u.is_active && <p className="text-xs text-fault">Desactivado</p>}
                     </td>
-                    <td className="px-4 py-3">{roleLabel(u.role)}</td>
-                    <td className="px-4 py-3">{u.last_login_at ? when(u.last_login_at) : "nunca"}</td>
-                    <td className="px-4 py-3">{u.active_sessions ?? 0}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap justify-end gap-2">
+                    <td className="px-4 py-3 max-md:mt-2 max-md:block max-md:p-0">{roleLabel(u.role)}</td>
+                    <td className="px-4 py-3 max-md:block max-md:p-0 max-md:text-pla-dim"><span className="md:hidden">Último acceso: </span>{u.last_login_at ? when(u.last_login_at) : "nunca"}</td>
+                    <td className="px-4 py-3 max-md:block max-md:p-0 max-md:text-pla-dim"><span className="md:hidden">Sesiones abiertas: </span>{u.active_sessions ?? 0}</td>
+                    <td className="px-4 py-3 max-md:mt-3 max-md:block max-md:p-0">
+                      <div className="flex flex-wrap gap-2 md:justify-end">
                         <Button onClick={() => setDialog({ mode: "edit", user: u })}>Editar</Button>
                         <Button onClick={() => setDialog({ mode: "password", user: u })}>Contraseña</Button>
                         {!!u.active_sessions && !me && <Button onClick={() => closeSessions(u)}>Cerrar sesiones</Button>}

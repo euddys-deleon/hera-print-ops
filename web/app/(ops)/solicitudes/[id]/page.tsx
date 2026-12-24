@@ -6,11 +6,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   aheadText, bytes, dims, LayerGauge, PhaseTrack, PRIORITY_LABEL, PRIORITY_TONE, processText, STATUS_LABEL, StatusBadge,
 } from "@/components/RequestBits";
+import { useConfirm } from "@/components/Confirm";
 import CostPanel from "@/components/CostPanel";
 import { can, useSession } from "@/components/Shell";
-import { Button, Field, inputCls, Modal, Notice } from "@/components/ui";
+import { Button, Field, inputCls, Loading, Modal, Notice, StaleNotice } from "@/components/ui";
 import { api } from "@/lib/api";
-import { when } from "@/lib/format";
+import { day, when } from "@/lib/format";
+import { usePoll } from "@/lib/poll";
 import type { Printer, PrintRequest, Project, RequestStatus } from "@/lib/types";
 
 const NEXT: Partial<Record<RequestStatus, RequestStatus[]>> = {
@@ -33,40 +35,36 @@ export default function RequestDetail() {
   const { id } = useParams<{ id: string }>();
   const params = useSearchParams();
   const session = useSession();
-  const [r, setR] = useState<PrintRequest | null>(null);
+  const confirm = useConfirm();
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(params.get("enviada") ? "Solicitud enviada. Le iremos actualizando la fase aquí." : null);
   const uploadErr = params.get("fallo");
 
-  const load = useCallback(() => {
-    api<PrintRequest>(`/requests/${id}`).then(setR).catch((e) => setError(e.message));
-  }, [id]);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 30_000);
-    return () => clearInterval(t);
-  }, [load]);
+  const load = useCallback(() => api<PrintRequest>(`/requests/${id}`), [id]);
+  const { data: r, error: stale, reload, replace: setR } = usePoll(load);
 
-  if (error) return <Notice kind="error">{error}</Notice>;
-  if (!r) return <p className="text-pla-dim" aria-busy="true">Cargando la solicitud…</p>;
+  if (!r) return <Loading text="Cargando la solicitud…" error={stale} onRetry={reload} />;
 
   const staff = can(session, "requests:work") || can(session, "requests:manage");
-  const mine = r.requester == null ? !staff : r.requester.id === session?.user.id;
+  const mine = r.is_mine;
   const ahead = aheadText(r.ahead);
   const size = dims(r);
 
   async function cancel() {
-    if (!window.confirm("¿Cancelar esta solicitud? El taller dejará de prepararla.")) return;
+    if (!(await confirm({ title: "¿Cancelar esta solicitud?", body: "El taller dejará de prepararla. Si la necesita más adelante tendrá que pedirla de nuevo.", action: "Cancelar solicitud" }))) return;
+    setError(null);
     try { setR(await api<PrintRequest>(`/requests/${id}/cancel`, { method: "POST" })); setFlash("Solicitud cancelada"); }
     catch (e) { setError(e instanceof Error ? e.message : "No se pudo cancelar"); }
   }
 
   return (
     <div className="max-w-5xl">
-      <Link href={staff ? "/cola" : "/solicitudes"} className="link-underline text-sm text-pla-dim hover:text-accent">
+      <Link href={staff ? "/cola" : "/solicitudes"} className="link-underline inline-block py-1 text-sm text-pla-dim hover:text-accent">
         ← {staff ? "Cola de producción" : "Mis solicitudes"}
       </Link>
 
+      <StaleNotice error={stale} onRetry={reload} />
+      {error && <div className="mt-4"><Notice kind="error">{error}</Notice></div>}
       {flash && <div className="mt-4"><Notice kind="ok">{flash}</Notice></div>}
       {uploadErr && <div className="mt-4"><Notice kind="error">La solicitud se envió, pero un archivo no se subió: {uploadErr}. Puede añadirlo abajo.</Notice></div>}
 
@@ -100,14 +98,14 @@ export default function RequestDetail() {
               <Item k="Material" v={r.material ?? "Lo decide el taller"} />
               <Item k="Cantidad" v={String(r.quantity)} />
               <Item k="Prioridad pedida" v={<span className={PRIORITY_TONE[r.priority]}>{PRIORITY_LABEL[r.priority]}</span>} />
-              <Item k="Para" v={r.needed_by ? new Date(`${r.needed_by}T12:00`).toLocaleDateString("es-DO") : "Sin fecha"} />
+              <Item k="Para" v={r.needed_by ? day(r.needed_by) : "Sin fecha"} />
               {r.printer_name && <Item k={r.process === "laser" ? "Máquina" : "Impresora"} v={r.printer_name} />}
               {r.project_name && <Item k="Proyecto" v={r.project_name} />}
             </dl>
           </section>
 
           <Files r={r} canAdd={(mine && (r.status === "received" || r.status === "reviewing")) || can(session, "requests:manage")}
-            canRemove={(mine && r.status === "received") || can(session, "requests:manage")} onChange={load} />
+            canRemove={(mine && r.status === "received") || can(session, "requests:manage")} onChange={reload} />
 
           {mine && WAITING.has(r.status) && (
             <Button variant="danger" onClick={cancel}>Cancelar solicitud</Button>
@@ -149,6 +147,7 @@ function Files({ r, canAdd, canRemove, onChange }: { r: PrintRequest; canAdd: bo
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const confirm = useConfirm();
   const base = `/api/requests/${r.id}/files`;
 
   async function upload(list: FileList | null) {
@@ -165,7 +164,7 @@ function Files({ r, canAdd, canRemove, onChange }: { r: PrintRequest; canAdd: bo
   }
 
   async function remove(fid: string, name: string) {
-    if (!window.confirm(`¿Quitar ${name}?`)) return;
+    if (!(await confirm({ title: "¿Quitar este archivo?", body: name, action: "Quitar archivo" }))) return;
     try { await api(`/requests/${r.id}/files/${fid}`, { method: "DELETE" }); onChange(); }
     catch (e) { setError(e instanceof Error ? e.message : "No se pudo quitar"); }
   }
@@ -200,7 +199,7 @@ function Files({ r, canAdd, canRemove, onChange }: { r: PrintRequest; canAdd: bo
                 <span className="text-xs text-plum-400">{bytes(f.size)}</span>
               </span>
               {canRemove && (
-                <button onClick={() => remove(f.id, f.filename)} className="px-2 text-plum-400 hover:text-fault" aria-label={`Quitar ${f.filename}`}>✕</button>
+                <button onClick={() => remove(f.id, f.filename)} className="grid size-10 shrink-0 place-items-center text-plum-400 hover:text-fault" aria-label={`Quitar ${f.filename}`}>✕</button>
               )}
             </li>
           ))}
