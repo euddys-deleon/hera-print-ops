@@ -1,3 +1,4 @@
+from app.config import get_settings
 from app.models import Role
 
 from .conftest import PASSWORD
@@ -191,7 +192,8 @@ def test_recuperacion_llega_a_administracion(client, login, make_user):
     assert client.get("/api/users/recovery-requests", headers=h).json() == []
 
 
-def test_recuperacion_limitada_y_solo_administracion(client, login):
+def test_recuperacion_limitada_y_solo_administracion(client, login, monkeypatch):
+    monkeypatch.setattr(get_settings(), "trusted_proxy_hops", 1)
     for _ in range(3):
         assert client.post("/api/auth/recovery", json={"email": "x@pruebas.sirynix.com"}).status_code == 202
     assert client.post("/api/auth/recovery", json={"email": "x@pruebas.sirynix.com"}).status_code == 429

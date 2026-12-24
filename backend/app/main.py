@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import DataError
 
 from .config import get_settings
 from .db import SessionLocal
@@ -53,6 +54,11 @@ def create_app() -> FastAPI:
         resp.headers.setdefault("Referrer-Policy", "same-origin")
         resp.headers.setdefault("Cache-Control", "no-store")
         return resp
+
+    @app.exception_handler(DataError)
+    async def bad_value(request, exc):
+        # Un valor que la base no admite (fuera de rango, texto con NUL) es un dato inválido, no un fallo.
+        return JSONResponse({"detail": "Algún valor no es válido o está fuera de rango"}, status_code=422)
 
     @app.get("/api/health")
     def health():

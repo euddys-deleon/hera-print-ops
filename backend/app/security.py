@@ -148,9 +148,9 @@ class LoginRateLimiter:
             q.popleft()
         return q
 
-    def blocked(self, key: str) -> bool:
+    def blocked(self, key: str, limit: int | None = None) -> bool:
         with self._lock:
-            return len(self._trim(key, time.monotonic())) >= self.max_attempts
+            return len(self._trim(key, time.monotonic())) >= (self.max_attempts if limit is None else limit)
 
     def fail(self, key: str) -> None:
         with self._lock:

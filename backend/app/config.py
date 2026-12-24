@@ -21,12 +21,22 @@ class Settings(BaseSettings):
 
     # Moneda base de costos.
     currency: str = "DOP"
+    # Zona horaria del taller para fechas de entrega e informes.
+    timezone: str = "America/Santo_Domingo"
     # Umbral por defecto de alerta de bobina baja (gramos).
     low_stock_threshold_g: float = 100.0
 
     # Límite de intentos de inicio de sesión por ventana.
     login_max_attempts: int = 5
     login_window_seconds: int = 300
+    # Tope por cuenta sin importar desde qué dirección llegan los intentos.
+    login_account_max_attempts: int = 10
+    # Tope por dirección (prueba de muchas cuentas desde un mismo origen). Solo se aplica
+    # si la dirección es fiable: ver trusted_proxy_hops.
+    login_ip_max_attempts: int = 30
+    # Cuántos proxies propios añaden la IP del cliente a X-Forwarded-For. 0 = no confiar en
+    # esa cabecera (cualquiera puede escribirla). Con Caddy o Nginx delante de la web: 1.
+    trusted_proxy_hops: int = 0
 
     # Registro abierto de solicitantes (solo pueden pedir impresiones y ver lo suyo).
     allow_self_registration: bool = True

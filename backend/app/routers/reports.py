@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from ..clock import local_date
 from ..db import get_db
 from ..deps import Actor, require
 from ..models import (
@@ -60,7 +61,7 @@ def summary(days: int = Days, actor: Actor = Depends(VIEW), db: Session = Depend
 
     lead = [(d_at[r.id] - r.created_at).total_seconds() / 86400 for r in delivered_in if r.id in d_at]
     with_due = [r for r in delivered_in if r.needed_by and r.id in d_at]
-    on_time = sum(1 for r in with_due if d_at[r.id].date() <= r.needed_by)
+    on_time = sum(1 for r in with_due if local_date(d_at[r.id]) <= r.needed_by)
 
     by_status = Counter(r.status.value for r in reqs)
     by_process = Counter(r.process.value for r in reqs)
@@ -121,7 +122,8 @@ def summary(days: int = Days, actor: Actor = Depends(VIEW), db: Session = Depend
     }
     if actor.can(Perm.COSTS_MANAGE):
         cs = costs.settings(db)
-        actual = [costs.cost_of(db, r, cs).actual.total for r in delivered_in]
+        averages: costs.Averages = {}
+        actual = [costs.cost_of(db, r, cs, averages).actual.total for r in delivered_in]
         known = [t for t in actual if t is not None]
         out["costs"] = {"delivered_actual_total": float(sum(known, Decimal(0))), "with_actual": len(known),
                         "without_actual": len(actual) - len(known)}
@@ -139,6 +141,7 @@ def requests_csv(days: int = Days, actor: Actor = Depends(VIEW), db: Session = D
     see_costs = actor.can(Perm.COSTS_MANAGE)
     d_at = _delivered_at(db, [r.id for r in rows])
     cs = costs.settings(db) if see_costs else None
+    averages: costs.Averages = {}
     buf = io.StringIO()
     w = csv.writer(buf)
     head = ["codigo", "titulo", "proceso", "estado", "cantidad", "color", "material", "prioridad", "creada", "entregada",
@@ -156,7 +159,7 @@ def requests_csv(days: int = Days, actor: Actor = Depends(VIEW), db: Session = D
         if private:
             row += [r.requester.company or "", r.requester.job_title or "", r.requester.department or "", r.internal_priority]
         if see_costs:
-            c = costs.cost_of(db, r, cs)
+            c = costs.cost_of(db, r, cs, averages)
             row += [c.estimated.total if c.estimated.total is not None else "",
                     c.actual.total if c.actual.total is not None else ""]
         # Evita fórmulas al abrir en Excel (inyección CSV).

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..deps import Actor, get_human_actor, require
+from ..deps import Actor, client_ip, get_human_actor, require
 from ..models import AuditLog, Role, User, UserSession
 from ..schemas import (
     LoginIn,
@@ -41,24 +41,37 @@ users_router = APIRouter(prefix="/api/users", tags=["users"])
 
 _settings = get_settings()
 limiter = LoginRateLimiter(_settings.login_max_attempts, _settings.login_window_seconds)
+account_limiter = LoginRateLimiter(_settings.login_account_max_attempts, _settings.login_window_seconds)
 
 ROLE_LABEL = {Role.admin: "Administración", Role.production_manager: "Responsable de producción",
               Role.operator: "Operación", Role.requester: "Solicitante", Role.viewer: "Solo lectura"}
 
 
-def _db_blocked(db: Session, key: str) -> bool:
-    """Límite de intentos persistido en la auditoría: funciona aunque haya varias
-    instancias (p. ej. funciones sin servidor), a diferencia del límite en memoria."""
+def _recent_failures(db: Session, field: str, value: str, *, since_last_login: bool) -> int:
+    """Fallos recientes guardados en la auditoría: funciona aunque haya varias instancias
+    (p. ej. funciones sin servidor), a diferencia del límite en memoria."""
+    since = datetime.now(UTC) - timedelta(seconds=get_settings().login_window_seconds)
+    match = AuditLog.data[field].as_string() == value
+    if since_last_login:
+        last_ok = db.scalar(select(func.max(AuditLog.at)).where(
+            AuditLog.action == "auth.login", AuditLog.at > since, match))
+        since = last_ok or since
+    return db.scalar(select(func.count()).select_from(AuditLog).where(
+        AuditLog.action == "auth.login_failed", AuditLog.at > since, match)) or 0
+
+
+def _login_blocked(db: Session, key: str, account: str, ip: str) -> bool:
+    """Tres topes: origen + cuenta, cuenta desde cualquier origen y, si la dirección es
+    fiable, origen contra muchas cuentas."""
     s = get_settings()
-    since = datetime.now(UTC) - timedelta(seconds=s.login_window_seconds)
-    last_ok = db.scalar(select(func.max(AuditLog.at)).where(
-        AuditLog.action == "auth.login", AuditLog.data["key"].as_string() == key))
-    if last_ok and last_ok > since:
-        since = last_ok
-    fails = db.scalar(select(func.count()).select_from(AuditLog).where(
-        AuditLog.action == "auth.login_failed", AuditLog.at > since,
-        AuditLog.data["key"].as_string() == key))
-    return fails >= s.login_max_attempts
+    if limiter.blocked(key) or account_limiter.blocked(account):
+        return True
+    if _recent_failures(db, "key", key, since_last_login=True) >= s.login_max_attempts:
+        return True
+    if _recent_failures(db, "account", account, since_last_login=True) >= s.login_account_max_attempts:
+        return True
+    return s.trusted_proxy_hops > 0 and \
+        _recent_failures(db, "ip", ip, since_last_login=False) >= s.login_ip_max_attempts
 
 
 def _revoke_sessions(db: Session, user_id, keep=None) -> int:
@@ -86,22 +99,27 @@ def _find_login_user(db: Session, ident: str) -> User | None:
 @router.post("/login", response_model=SessionOut)
 def login(body: LoginIn, request: Request, response: Response, bearer: bool = False,
           db: Session = Depends(get_db)):
-    ip = request.client.host if request.client else "?"
+    ip = client_ip(request) or "?"
     ident = body.email.strip().lower()
     key = f"{ip}|{ident}"
-    if limiter.blocked(key) or _db_blocked(db, key):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Demasiados intentos. Espere unos minutos.")
     user = _find_login_user(db, ident)
+    # Correo y usuario corto son la misma cuenta: el tope cuenta la cuenta, no lo que se escribió.
+    account = user.email if user else ident
+    if _login_blocked(db, key, account, ip):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Demasiados intentos. Espere unos minutos.")
     if user is None:
         burn_password_check(body.password)
     if user is None or not user.is_active or not verify_password(user.password_hash, body.password):
         limiter.fail(key)
+        account_limiter.fail(account)
         audit.record(db, actor=None, action="auth.login_failed", entity_type="user",
                      entity_id=user.id if user else None,
-                     summary="Intento de inicio de sesión fallido", data={"key": key})
+                     summary="Intento de inicio de sesión fallido",
+                     data={"key": key, "account": account, "ip": ip})
         db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Credenciales incorrectas")
     limiter.reset(key)
+    account_limiter.reset(account)
     return _start_session(db, user, ip, response, bearer, key)
 
 
@@ -115,7 +133,7 @@ def _start_session(db: Session, user: User, ip: str, response: Response, bearer:
     sess.user = user
     audit.record(db, actor=Actor(user=user, session=sess, ip=ip), action="auth.login",
                  entity_type="user", entity_id=user.id, summary=f"Inicio de sesión de {user.email}",
-                 data={"key": key})
+                 data={"key": key, "account": user.email})
     db.commit()
 
     max_age = settings.session_hours * 3600
@@ -129,6 +147,12 @@ def _start_session(db: Session, user: User, ip: str, response: Response, bearer:
 register_limiter = LoginRateLimiter(5, 3600)
 
 
+def _per_origin(strict: int, shared: int) -> int:
+    """Tope por origen. Sin proxy declarado todos los usuarios pueden llegar con la dirección
+    de la web (Docker), así que un tope estrecho cerraría el paso a toda la empresa."""
+    return strict if get_settings().trusted_proxy_hops > 0 else shared
+
+
 @router.post("/register", response_model=SessionOut, status_code=201)
 def register(body: RegisterIn, request: Request, response: Response, bearer: bool = False,
              db: Session = Depends(get_db)):
@@ -136,11 +160,12 @@ def register(body: RegisterIn, request: Request, response: Response, bearer: boo
     seguir las propias; sin acceso a impresoras, inventario ni panel."""
     if not get_settings().allow_self_registration:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "El registro está cerrado. Pida una cuenta a la administración")
-    ip = request.client.host if request.client else "?"
+    ip = client_ip(request) or "?"
     recent = db.scalar(select(func.count()).select_from(AuditLog).where(
         AuditLog.action == "auth.registered", AuditLog.data["ip"].as_string() == ip,
         AuditLog.at > datetime.now(UTC) - timedelta(hours=1)))
-    if register_limiter.blocked(ip) or (recent or 0) >= 5:
+    limit = _per_origin(5, 30)
+    if register_limiter.blocked(ip, limit) or (recent or 0) >= limit:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Demasiados registros desde esta red. Espere una hora.")
     register_limiter.fail(ip)
     email = str(body.email).strip().lower()
@@ -169,8 +194,8 @@ recovery_limiter = LoginRateLimiter(3, 900)
 def request_recovery(body: RecoveryIn, request: Request, db: Session = Depends(get_db)):
     """Solicitud de recuperación sin correo saliente: queda en la auditoría y la ve la
     administración en Usuarios. La respuesta es siempre la misma (no revela si la cuenta existe)."""
-    ip = request.client.host if request.client else "?"
-    if recovery_limiter.blocked(ip):
+    ip = client_ip(request) or "?"
+    if recovery_limiter.blocked(ip, _per_origin(3, 20)):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Demasiadas solicitudes. Espere unos minutos.")
     recovery_limiter.fail(ip)
     user = _find_login_user(db, body.email.strip().lower())

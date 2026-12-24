@@ -170,6 +170,10 @@ def update_connection(integ_id: uuid.UUID, body: IntegrationUpdate, actor: Actor
     ch = body.model_dump(exclude_unset=True)
     url = _validate(i.kind, ch.get("base_url", i.base_url), ch.get("auth_type") or i.auth_type,
                     ch.get("auth_header_name", i.auth_header_name), ch.get("events", i.events) or [])
+    if i.secret_encrypted is not None and "secret" not in ch and outbound.origin(url) != outbound.origin(i.base_url):
+        # Con otro servidor, el secreto guardado saldría hacia quien indique la nueva URL.
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "Al cambiar de servidor vuelva a escribir el secreto de la conexión (o bórrelo)")
     if "secret" in ch:
         secret = ch.pop("secret")
         i.secret_encrypted = CredentialVault().encrypt({"secret": secret}) if secret else None

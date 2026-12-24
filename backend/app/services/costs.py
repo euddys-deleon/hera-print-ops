@@ -5,13 +5,15 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import CostSettings, MaterialType, PrintRequest, RequestProcess, Spool
 from ..schemas import CostBreakdown, CostOut
 
 CENT = Decimal("0.01")
+# Promedio por material ya consultado; se comparte al costear una lista completa.
+Averages = dict[str, Decimal | None]
 
 
 def settings(db: Session) -> CostSettings:
@@ -28,20 +30,28 @@ def _money(v: Decimal) -> Decimal:
     return v.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def cost_per_gram(db: Session, r: PrintRequest) -> tuple[Decimal | None, str | None]:
+def _material_average(db: Session, name: str) -> Decimal | None:
+    price, grams = db.execute(
+        select(func.sum(Spool.purchase_price), func.sum(Spool.initial_net_weight_g))
+        .join(MaterialType, Spool.material_type_id == MaterialType.id)
+        .where(or_(func.upper(MaterialType.code) == name, func.upper(MaterialType.name) == name))).one()
+    return price / grams if price is not None and grams else None
+
+
+def cost_per_gram(db: Session, r: PrintRequest, averages: Averages | None = None) -> tuple[Decimal | None, str | None]:
     """Precio por gramo de la bobina elegida o, si no hay, el promedio de las bobinas
     del mismo material (precio de compra / peso neto inicial)."""
     if r.cost_spool is not None:
         sp = r.cost_spool
         if sp.initial_net_weight_g and sp.initial_net_weight_g > 0:
             return sp.purchase_price / sp.initial_net_weight_g, f"bobina {sp.code}"
-    if r.material:
-        name = r.material.split(" ")[0].upper()
-        row = db.execute(select(func.sum(Spool.purchase_price), func.sum(Spool.initial_net_weight_g))
-                         .join(MaterialType, Spool.material_type_id == MaterialType.id)
-                         .where(func.upper(MaterialType.name) == name)).one()
-        if row[0] is not None and row[1]:
-            return row[0] / row[1], f"promedio de bobinas {name}"
+    if r.material and r.material.strip():
+        name = r.material.split()[0].upper()
+        averages = {} if averages is None else averages
+        if name not in averages:
+            averages[name] = _material_average(db, name)
+        if averages[name] is not None:
+            return averages[name], f"promedio de bobinas {name}"
     return None, None
 
 
@@ -73,10 +83,11 @@ def _breakdown(cpg: Decimal | None, grams, mh, lh, s: CostSettings, laser: bool)
                          labor=labor, overhead=overhead, total=total, missing=missing)
 
 
-def cost_of(db: Session, r: PrintRequest, s: CostSettings | None = None) -> CostOut:
+def cost_of(db: Session, r: PrintRequest, s: CostSettings | None = None,
+            averages: Averages | None = None) -> CostOut:
     s = s or settings(db)
     laser = r.process == RequestProcess.laser
-    cpg, src = cost_per_gram(db, r)
+    cpg, src = cost_per_gram(db, r, averages)
     return CostOut(
         cost_per_gram=cpg.quantize(Decimal("0.0001")) if cpg is not None else None, cost_per_gram_source=src,
         cost_spool_id=r.cost_spool_id,
