@@ -66,7 +66,7 @@ export default function Costs() {
       {!rows ? <p className="mt-3 text-pla-dim" aria-busy="true">Cargando…</p> : live.length === 0 ? (
         <p className="mt-3 text-pla-dim">Todavía no hay solicitudes.</p>
       ) : (
-        <div className="mt-3 overflow-x-auto rounded-[6px] border border-plum-700">
+        <div className="mt-3 relative overflow-x-auto rounded-[6px] border border-plum-700">
           <table className="w-full min-w-[48rem] text-sm">
             <thead className="bg-plum-900 text-left text-pla-dim">
               <tr><th className="px-4 py-2.5 font-normal">Solicitud</th><th className="px-4 py-2.5 font-normal">Estado</th>
@@ -80,7 +80,7 @@ export default function Costs() {
                 return (
                   <tr key={r.id} className="border-t border-plum-800">
                     <td className="px-4 py-2.5">
-                      <Link href={`/solicitudes/${r.id}`} className="link-underline">{r.code} {r.title}</Link>
+                      <Link href={`/solicitudes/${r.id}`} className="link-underline inline-block py-1">{r.code} {r.title}</Link>
                       <span className="block text-xs text-plum-400">{processText(r)} · {r.quantity} u. · {r.requester_name}</span>
                     </td>
                     <td className="px-4 py-2.5"><StatusBadge status={r.status} /></td>

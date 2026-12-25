@@ -17,6 +17,8 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import posixpath
+import re
 import socket
 import time
 import uuid
@@ -115,6 +117,24 @@ def _read_limited(resp: httpx.Response, limit: int) -> bytes:
     return data
 
 
+def origin(url: str) -> tuple[str, str, int | None]:
+    """Esquema, servidor y puerto efectivos de una URL."""
+    p = urlsplit(url)
+    return p.scheme.lower(), (p.hostname or "").lower(), p.port or {"http": 80, "https": 443}.get(p.scheme.lower())
+
+
+def _inside(base: str, target: str) -> bool:
+    """¿`target` queda en el mismo origen y bajo la carpeta de `base`? Comparar solo el
+    principio del texto dejaría pasar https://a.com.otro.com o https://a.com@otro.com.
+    «%2e» equivale a un punto en la ruta; «%2F» no es separador y se deja como dato."""
+    b, t = urlsplit(base), urlsplit(target)
+    if t.username or t.password or origin(base) != origin(target):
+        return False
+    path = posixpath.normpath(re.sub("%2e", ".", t.path, flags=re.I) or "/")
+    folder = b.path.rstrip("/")
+    return path == folder or path.startswith(folder + "/") or not folder
+
+
 def http_call(integ: Integration, method: str, path: str = "", *, json_body: Any = None,
               transport: httpx.BaseTransport | None = None, extra_headers: dict | None = None,
               content: bytes | None = None) -> CallResult:
@@ -122,7 +142,7 @@ def http_call(integ: Integration, method: str, path: str = "", *, json_body: Any
     settings = get_settings()
     base = integ.base_url if integ.base_url.endswith("/") else integ.base_url + "/"
     target = urljoin(base, path.lstrip("/")) if path else integ.base_url
-    if not target.startswith(base.rstrip("/")):
+    if not _inside(base, target):
         raise BlockedDestination("La ruta debe quedar dentro de la URL base de la conexión")
     if transport is None:
         check_url(target)

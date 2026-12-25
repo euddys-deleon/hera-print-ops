@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { bytes, PRIORITY_LABEL } from "@/components/RequestBits";
 import { Button, Field, inputCls } from "@/components/ui";
 import { api } from "@/lib/api";
+import { today } from "@/lib/format";
 import type { PrintRequest, RequestPriority } from "@/lib/types";
 
 const MAX_BYTES = 4_000_000;
@@ -197,7 +198,7 @@ export default function NewRequest() {
             ))}
           </div>
           <Field label="¿Para cuándo lo necesita? (opcional)" className="mt-4 max-w-xs">
-            <input name="needed_by" type="date" min={new Date().toISOString().slice(0, 10)} className={inputCls} />
+            <input name="needed_by" type="date" min={today()} className={inputCls} />
           </Field>
         </section>
 

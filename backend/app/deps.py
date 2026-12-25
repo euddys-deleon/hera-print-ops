@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -33,7 +34,17 @@ class Actor:
         return f"clave {self.api_key.name} ({self.api_key.prefix})" if self.api_key else "sesión"
 
 
-def _client_ip(request: Request) -> str | None:
+def client_ip(request: Request) -> str | None:
+    """Dirección del cliente. X-Forwarded-For solo se lee con proxies declarados y contando
+    desde el final: lo que va antes lo pudo escribir el propio cliente."""
+    hops = get_settings().trusted_proxy_hops
+    if hops > 0:
+        chain = [p.strip() for p in ",".join(request.headers.getlist("x-forwarded-for")).split(",") if p.strip()]
+        if len(chain) >= hops:
+            try:
+                return str(ipaddress.ip_address(chain[-hops]))
+            except ValueError:
+                pass
     return request.client.host if request.client else None
 
 
@@ -68,7 +79,7 @@ def get_actor(request: Request, db: Session = Depends(get_db)) -> Actor:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "No autenticado")
 
     if not via_cookie and token.startswith(API_KEY_PREFIX):
-        actor = actor_from_api_key(db, token, _client_ip(request))
+        actor = actor_from_api_key(db, token, client_ip(request))
         if actor is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Clave de API inválida, revocada o vencida")
         return actor
@@ -84,7 +95,7 @@ def get_actor(request: Request, db: Session = Depends(get_db)) -> Actor:
         if not header or not hmac.compare_digest(header, sess.csrf_token):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Token CSRF inválido")
 
-    return Actor(user=sess.user, session=sess, ip=_client_ip(request),
+    return Actor(user=sess.user, session=sess, ip=client_ip(request),
                  perms=set(ROLE_PERMISSIONS.get(sess.user.role, set())))
 
 

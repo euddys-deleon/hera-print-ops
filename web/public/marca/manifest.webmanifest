@@ -1,0 +1,30 @@
+{
+  "name": "HERA, operaciones de impresión 3D",
+  "short_name": "HERA",
+  "description": "Centro de operaciones del taller de impresión 3D de SIRYNIX",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "lang": "es",
+  "background_color": "#180a24",
+  "theme_color": "#12071c",
+  "icons": [
+    {
+      "src": "/marca/icono-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/marca/icono-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/marca/icono-512-mascara.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

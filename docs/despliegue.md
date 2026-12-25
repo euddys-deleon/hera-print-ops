@@ -33,6 +33,8 @@ La web reenvía `/api/*` y `/mcp` a la API usando `HERA_API_URL`, así que el na
 | `HERA_SYNC_TOKEN` | No | Token largo y aleatorio para `POST /api/sync/run`. Vacío = sincronización de solicitudes desactivada. Generar con `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `HERA_DATABASE_POOLED` | Solo con pooler | `true` si la conexión pasa por un pooler en modo transacción (Supabase puerto 6543) |
 | `HERA_ALLOW_SELF_REGISTRATION` | No | `false` cierra el registro abierto de solicitantes |
+| `HERA_TRUSTED_PROXY_HOPS` | No | Proxies propios que añaden `X-Forwarded-For`. `0` (por defecto) ignora esa cabecera. Con un valor mayor que cero se activan los topes estrictos por dirección. Comprobar antes cuántos proxies hay: un valor de más permite falsear la dirección |
+| `HERA_TIMEZONE` | No | Zona horaria de plazos e informes. Por defecto `America/Santo_Domingo` |
 | `HERA_CORS_ORIGINS` | No | Lista JSON de orígenes si la web se sirve desde otro dominio sin el reenvío |
 
 ### Web (`web/`)
@@ -40,6 +42,13 @@ La web reenvía `/api/*` y `/mcp` a la API usando `HERA_API_URL`, así que el na
 | Variable | Uso |
 | --- | --- |
 | `HERA_API_URL` | URL de la API vista desde el servidor de la web (ej. `http://api:8000` en Compose) |
+| `HERA_SEASON` | Tema de temporada: `auto` (por defecto), `off` o `navidad` |
+
+### Tema de temporada
+
+Con `auto`, la Navidad se activa sola el 1 de diciembre y se quita sola al terminar el 6 de enero. Para quitarla antes, poner `HERA_SEASON=off` en `.env` y ejecutar `docker compose up -d web` (en Vercel, cambiar la variable y volver a desplegar la web). Vuelven el logotipo, los iconos y los colores base; no hay que tocar código ni datos. Cada persona puede además apagar los adornos en su navegador con el interruptor **Adornos navideños**.
+
+Un icono ya instalado en la pantalla de inicio del teléfono lo guarda el sistema operativo: puede tardar en cambiar o necesitar que se instale de nuevo.
 
 ## A. Servidor propio con Docker Compose
 

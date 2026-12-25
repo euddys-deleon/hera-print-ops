@@ -1,13 +1,13 @@
 # HERA — Operaciones de impresión 3D
 
-Centro de operaciones del departamento de impresión 3D de **SIRYNIX**: impresoras, inventario de filamento por bobina y en gramos, reservas, costos y, en fases siguientes, cola de producción, integración con OrcaSlicer, gateway local y solicitudes externas.
+Centro de operaciones del departamento de impresión 3D de **SIRYNIX**: impresoras, inventario de filamento por bobina y en gramos, reservas, solicitudes, cola de producción, costos, mantenimiento, proyectos e informes. En fases siguientes: integración con OrcaSlicer, gateway local y envío de trabajos a las máquinas.
 
-- **Estado:** Fase 1 (fundaciones) — en revisión
-- **Última actualización:** 2026-12-11
+- **Estado:** en uso; auditoría integral de diciembre de 2026 en [AUDITORIA_Y_ACTUALIZACION_INTEGRAL.md](AUDITORIA_Y_ACTUALIZACION_INTEGRAL.md)
+- **Última actualización:** 2026-12-24
 - **Informe de viabilidad y arquitectura:** [docs/viabilidad-tecnica.md](docs/viabilidad-tecnica.md)
 - **Decisiones (ADR):** [docs/decisiones.md](docs/decisiones.md)
 
-## Qué incluye la Fase 1
+## Qué incluye
 
 | Módulo | Estado |
 | --- | --- |
@@ -18,9 +18,11 @@ Centro de operaciones del departamento de impresión 3D de **SIRYNIX**: impresor
 | Inventario por bobina: libro de movimientos inmutable, costo por gramo, pesaje, alertas | Hecho y probado |
 | Reservas con bloqueo de fila (sin doble reserva) y consumo conciliado | Hecho y probado |
 | Lector de metadatos de OrcaSlicer (G-code y 3MF laminado) | Biblioteca probada; se conecta en Fase 3 |
-| Panel, centro de impresoras e inventario (web) | Hecho; revisado con capturas |
+| Solicitudes, cola (3D y láser), proyectos, costos, mantenimiento e informes | Hecho y probado |
+| Sincronización de solicitudes con una herramienta externa | Hecho; falta configurarla con la herramienta real |
+| Temas de temporada (Navidad) con logotipo e iconos propios | Hecho y probado; ver [docs/despliegue.md](docs/despliegue.md) |
 
-No existe todavía: cola, proyectos, solicitudes, envío de trabajos, gateway, láser, mantenimiento, informes. La interfaz los nombra con su fase y no muestra botones sin acción.
+No existe todavía: envío de trabajos a las máquinas, gateway local, lectura automática de horas y gramos de las impresoras ni pantalla para consultar la auditoría completa.
 
 ## Integraciones (API y MCP)
 
@@ -57,7 +59,7 @@ export HERA_COOKIE_SECURE=false        # solo en desarrollo sin HTTPS
 alembic upgrade head
 python -m app.cli seed-materials
 python -m app.cli create-admin --email responsable@sirynix.com --name "Responsable"
-uvicorn app.main:app --port 8000
+uvicorn app.main:app --no-proxy-headers --port 8000
 
 # Web (otra terminal)
 cd web && npm install && npm run dev   # http://localhost:3000, /api se reenvía a :8000
@@ -92,6 +94,9 @@ cd web && npx tsc --noEmit && npm run lint && npm run build
 | `HERA_PUBLIC_URL` | URL con la que se accede a HERA; anuncia `/mcp` y valida la cabecera Host |
 | `HERA_OUTBOUND_ALLOW_PRIVATE` | `true` permite conexiones salientes a la red local (por defecto solo HTTPS a Internet) |
 | `HERA_SYNC_TOKEN` | Token del programador que llama a `POST /api/sync/run` (sincronización de solicitudes); vacío = desactivado |
+| `HERA_TRUSTED_PROXY_HOPS` | Proxies propios que añaden `X-Forwarded-For`; `0` = no confiar en la cabecera |
+| `HERA_TIMEZONE` | Zona horaria de plazos e informes (`America/Santo_Domingo`) |
+| `HERA_SEASON` (web) | Tema de temporada: `auto`, `off` o `navidad` |
 | `HERA_API_URL` (web) | URL interna de la API para el reenvío de `/api` y `/mcp` |
 
 ## Usuarios
@@ -109,7 +114,7 @@ Guía completa, paso a paso, en [docs/despliegue.md](docs/despliegue.md): servid
 | Administrador | Todo, incluidos usuarios |
 | Responsable de producción | Todo salvo usuarios |
 | Operador | Ver, probar conexión, controlar impresoras (Fase 3), mover inventario y reservas |
-| Solicitante | Ver el panel. No controla impresoras ni modifica inventario |
+| Solicitante | Pedir trabajos y seguir los propios. No ve panel, impresoras ni inventario |
 | Solo lectura | Ver impresoras, inventario y panel |
 
 ---

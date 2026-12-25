@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { dims, LayerGauge, PRIORITY_LABEL, PRIORITY_TONE, processText, StatusBadge } from "@/components/RequestBits";
 import { can, useSession } from "@/components/Shell";
-import { Notice } from "@/components/ui";
+import { Empty, Loading, StaleNotice } from "@/components/ui";
 import { api } from "@/lib/api";
-import { rd, when } from "@/lib/format";
+import { day, rd, today, when } from "@/lib/format";
+import { usePoll } from "@/lib/poll";
 import type { PrintRequest, RequestStatus } from "@/lib/types";
 
 const GROUPS: { title: string; hint: string; match: RequestStatus[] }[] = [
@@ -22,23 +23,18 @@ export default function Queue() {
   const manage = can(session, "requests:manage");
   const params = useSearchParams();
   const proc = params.get("proceso") === "laser" ? "laser" : params.get("proceso") === "3d" ? "print_3d" : null;
-  const [rows, setRows] = useState<PrintRequest[] | null>(null);
   const [closed, setClosed] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     const q = new URLSearchParams();
     if (closed) q.set("include_closed", "true");
     if (proc) q.set("process", proc);
-    const load = () => api<PrintRequest[]>(`/requests/queue?${q}`).then(setRows).catch((e) => setError(e.message));
-    load();
-    const t = setInterval(load, 30_000);
-    return () => clearInterval(t);
+    return api<PrintRequest[]>(`/requests/queue?${q}`);
   }, [closed, proc]);
+  const { data: rows, error, reload } = usePoll(load);
+  const now = today();
 
-  if (!can(session, "requests:work") && !manage) return <Notice kind="error">La cola solo la ve el equipo de producción.</Notice>;
-
-  const groups = [...GROUPS, ...(closed ? [{ title: "Cerradas", hint: "Entregadas, rechazadas o canceladas.", match: ["delivered", "rejected", "cancelled"] as RequestStatus[] }] : [])];
+  const groups = [...GROUPS, ...(closed ? [{ title: "Cerradas", hint: "Las últimas entregadas, rechazadas o canceladas.", match: ["delivered", "rejected", "cancelled"] as RequestStatus[] }] : [])];
 
   return (
     <div className="max-w-6xl">
@@ -50,8 +46,8 @@ export default function Queue() {
             {manage ? " La prioridad interna y los datos de empresa y puesto solo los ve producción." : ""}
           </p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-pla-dim">
-          <input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} className="accent-[var(--color-accent)]" />
+        <label className="flex min-h-9 items-center gap-2 text-sm text-pla-dim">
+          <input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} className="size-4 accent-[var(--color-accent)]" />
           Mostrar cerradas
         </label>
       </header>
@@ -59,16 +55,13 @@ export default function Queue() {
       <nav className="mt-5 flex gap-2 text-sm" aria-label="Tipo de trabajo">
         {([[null, "Todo", "/cola"], ["print_3d", "Impresión 3D", "/cola?proceso=3d"], ["laser", "Láser", "/cola?proceso=laser"]] as const).map(([v, t, href]) => (
           <Link key={t} href={href} aria-current={proc === v ? "page" : undefined}
-            className={`rounded-[4px] border px-3 py-1.5 ${proc === v ? "border-accent text-pla" : "border-plum-700 text-pla-dim hover:text-pla"}`}>{t}</Link>
+            className={`rounded-[4px] border px-3 py-2 ${proc === v ? "border-accent text-pla" : "border-plum-700 text-pla-dim hover:text-pla"}`}>{t}</Link>
         ))}
       </nav>
 
-      {error && <div className="mt-6"><Notice kind="error">{error}</Notice></div>}
-      {!rows && !error && <p className="mt-8 text-pla-dim" aria-busy="true">Cargando la cola…</p>}
+      {!rows ? <Loading text="Cargando la cola…" error={error} onRetry={reload} /> : <StaleNotice error={error} onRetry={reload} />}
       {rows && rows.length === 0 && (
-        <p className="reveal mt-10 rounded-[6px] border border-dashed border-plum-700 p-8 text-center text-pla-dim">
-          No hay solicitudes abiertas. Cuando alguien pida una impresión aparecerá aquí.
-        </p>
+        <Empty title="La cola está vacía">Cuando alguien pida un trabajo aparecerá aquí para aprobarlo.</Empty>
       )}
 
       {rows && groups.map((g) => {
@@ -87,23 +80,28 @@ export default function Queue() {
                   <Link href={`/solicitudes/${r.id}`} className="grid grid-cols-[auto_1fr_auto] items-center gap-4 bg-plum-900 px-4 py-3 transition-colors hover:bg-plum-850">
                     <LayerGauge pct={r.overall_pct} size="sm" />
                     <div className="min-w-0">
-                      <p className="truncate">
-                        <span className="text-plum-400">{r.code}</span> <span className="font-medium text-pla">{r.title}</span>
+                      <p className="line-clamp-2 sm:line-clamp-1">
+                        <span className="font-medium text-pla">{r.title}</span> <span className="text-sm text-plum-400">{r.code}</span>
                       </p>
                       <p className="mt-0.5 truncate text-sm text-pla-dim">
-                        {r.requester ? `${r.requester.full_name} · ${r.requester.job_title ?? "sin puesto"}, ${r.requester.company ?? "sin empresa"}` : r.requester_name}
+                        {r.requester ? [r.requester.full_name, r.requester.job_title, r.requester.company].filter(Boolean).join(", ") : r.requester_name}
                       </p>
                       <p className="mt-0.5 text-xs text-plum-400">
-                        {processText(r)} · {r.quantity} u. · {r.color}{dims(r) ? ` · ${dims(r)}` : ""} · {r.files.length} archivo{r.files.length === 1 ? "" : "s"} · {when(r.created_at)}
+                        {processText(r)} · {r.quantity} u. · {r.color}{dims(r) ? ` · ${dims(r)}` : ""}{r.files.length ? ` · ${r.files.length} archivo${r.files.length === 1 ? "" : "s"}` : ""} · {when(r.created_at)}
                       </p>
                     </div>
                     <div className="flex flex-col items-end gap-1 text-right">
                       <StatusBadge status={r.status} />
-                      <span className={`text-xs ${PRIORITY_TONE[r.priority]}`}>Pide: {PRIORITY_LABEL[r.priority]}</span>
+                      {r.priority !== "normal" && <span className={`text-xs ${PRIORITY_TONE[r.priority]}`}>Prioridad {PRIORITY_LABEL[r.priority].toLowerCase()}</span>}
+                      {r.needed_by && !["delivered", "rejected", "cancelled"].includes(r.status) && (
+                        <span className={`text-xs ${r.needed_by < now && r.status !== "ready" ? "text-fault" : "text-pla-dim"}`}>
+                          {r.needed_by < now && r.status !== "ready" ? "Venció el" : "Para el"} {day(r.needed_by)}
+                        </span>
+                      )}
                       {manage && r.internal_priority ? (
                         <span className="text-xs text-accent">Interna {r.internal_priority > 0 ? "+" : ""}{r.internal_priority}</span>
                       ) : null}
-                      {r.ahead != null && <span className="text-xs text-plum-400">{r.ahead} antes</span>}
+                      {r.ahead != null && <span className="text-xs text-plum-400">{r.ahead === 0 ? "Siguiente" : `${r.ahead} antes`}</span>}
                       {r.cost?.estimated.total && <span className="text-xs text-pla-dim">Est. {rd(r.cost.estimated.total)}</span>}
                     </div>
                   </Link>

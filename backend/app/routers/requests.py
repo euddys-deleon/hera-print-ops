@@ -116,10 +116,19 @@ def ahead_of(db: Session, r: PrintRequest) -> int | None:
     return int(in_production or 0) + int(before or 0)
 
 
+def _positions(db: Session) -> dict[uuid.UUID, int]:
+    """Posición de todas las que esperan, en dos consultas (para listas)."""
+    in_production = db.scalar(select(func.count()).select_from(PrintRequest).where(
+        PrintRequest.status.in_((S.printing, S.post_processing)))) or 0
+    waiting = db.scalars(select(PrintRequest.id).where(PrintRequest.status.in_(WAITING)).order_by(*_order_key()))
+    return {rid: in_production + i for i, rid in enumerate(waiting)}
+
+
 _COMPUTE = object()
 
 
-def to_out(db: Session, r: PrintRequest, actor: Actor, *, ahead=_COMPUTE, cost_settings=None) -> RequestOut:
+def to_out(db: Session, r: PrintRequest, actor: Actor, *, ahead=_COMPUTE, cost_settings=None,
+           averages: costs.Averages | None = None) -> RequestOut:
     manage = actor.can(Perm.REQUESTS_MANAGE)
     see_costs = actor.can(Perm.COSTS_MANAGE)
     staff = manage or actor.can(Perm.REQUESTS_WORK)
@@ -135,11 +144,12 @@ def to_out(db: Session, r: PrintRequest, actor: Actor, *, ahead=_COMPUTE, cost_s
         process=r.process, laser_operation=r.laser_operation,
         project_id=r.project_id if staff else None,
         project_name=r.project.name if staff and r.project else None,
-        cost=costs.cost_of(db, r, cost_settings) if see_costs else None,
+        cost=costs.cost_of(db, r, cost_settings, averages) if see_costs else None,
         requester_name=r.requester.full_name if staff else None,
         requester=RequesterOut.model_validate(r.requester) if manage else None,
         internal_priority=r.internal_priority if manage else None,
         internal_notes=r.internal_notes if manage else None,
+        is_mine=r.requester_id == actor.user.id,
     )
 
 
@@ -149,8 +159,12 @@ def _opts():
             selectinload(PrintRequest.project), selectinload(PrintRequest.cost_spool))
 
 
-def _load(db: Session, request_id: uuid.UUID) -> PrintRequest:
-    r = db.scalar(select(PrintRequest).where(PrintRequest.id == request_id).options(*_opts()))
+def _load(db: Session, request_id: uuid.UUID, *, lock: bool = False) -> PrintRequest:
+    """`lock=True` antes de cambiar la fase: dos personas a la vez no pisan la misma transición."""
+    stmt = select(PrintRequest).where(PrintRequest.id == request_id).options(*_opts())
+    if lock:
+        stmt = stmt.with_for_update(of=PrintRequest).execution_options(populate_existing=True)
+    r = db.scalar(stmt)
     if r is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Solicitud no encontrada")
     return r
@@ -200,20 +214,26 @@ def my_requests(actor: Actor = Depends(get_actor), db: Session = Depends(get_db)
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Permiso insuficiente")
     rows = db.scalars(select(PrintRequest).where(PrintRequest.requester_id == actor.user.id).options(*_opts())
                       .order_by(PrintRequest.created_at.desc())).all()
-    return [to_out(db, r, actor) for r in rows]
+    pos = _positions(db) if rows else {}
+    cs = costs.settings(db) if actor.can(Perm.COSTS_MANAGE) else None
+    averages: costs.Averages = {}
+    return [to_out(db, r, actor, ahead=pos.get(r.id), cost_settings=cs, averages=averages) for r in rows]
+
+
+CLOSED_LIMIT = 200
 
 
 @router.get("/queue", response_model=list[RequestOut])
 def queue(include_closed: bool = False, process: RequestProcess | None = None,
           project_id: uuid.UUID | None = None, actor: Actor = Depends(STAFF), db: Session = Depends(get_db)):
-    """Cola de producción en el orden real de trabajo (posición calculada sobre toda la cola)."""
-    stmt = select(PrintRequest).options(*_opts())
-    if not include_closed:
-        stmt = stmt.where(PrintRequest.status.not_in(CLOSED))
-    rows = db.scalars(stmt.order_by(*_order_key())).all()
+    """Cola de producción en el orden real de trabajo (posición calculada sobre toda la cola).
+    Con `include_closed` añade al final las últimas cerradas."""
+    rows = db.scalars(select(PrintRequest).options(*_opts()).where(PrintRequest.status.not_in(CLOSED))
+                      .order_by(*_order_key())).all()
     cs = costs.settings(db) if actor.can(Perm.COSTS_MANAGE) else None
     # Posición calculada en memoria sobre la misma lista (evita una consulta por fila).
     in_prod = sum(1 for r in rows if r.status in (S.printing, S.post_processing))
+    averages: costs.Averages = {}
     out, waiting_seen = [], 0
     for r in rows:
         ahead: int | None = None
@@ -221,7 +241,15 @@ def queue(include_closed: bool = False, process: RequestProcess | None = None,
             ahead = in_prod + waiting_seen
             waiting_seen += 1
         if (process is None or r.process == process) and (project_id is None or r.project_id == project_id):
-            out.append(to_out(db, r, actor, ahead=ahead, cost_settings=cs))
+            out.append(to_out(db, r, actor, ahead=ahead, cost_settings=cs, averages=averages))
+    if include_closed:
+        stmt = select(PrintRequest).options(*_opts()).where(PrintRequest.status.in_(CLOSED))
+        if process is not None:
+            stmt = stmt.where(PrintRequest.process == process)
+        if project_id is not None:
+            stmt = stmt.where(PrintRequest.project_id == project_id)
+        closed = db.scalars(stmt.order_by(PrintRequest.updated_at.desc()).limit(CLOSED_LIMIT)).all()
+        out += [to_out(db, r, actor, ahead=None, cost_settings=cs, averages=averages) for r in closed]
     return out
 
 
@@ -270,7 +298,7 @@ def _sync(db: Session, request: Request, bg: BackgroundTasks, request_id: uuid.U
 @router.post("/{request_id}/cancel", response_model=RequestOut)
 def cancel_request(request_id: uuid.UUID, request: Request, bg: BackgroundTasks, actor: Actor = Depends(CREATE),
                    db: Session = Depends(get_db)):
-    r = _load(db, request_id)
+    r = _load(db, request_id, lock=True)
     if r.requester_id != actor.user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Solicitud no encontrada")
     if r.status not in WAITING:
@@ -341,7 +369,7 @@ async def upload_file(request_id: uuid.UUID, filename: str, request: Request,
     audit.record(db, actor=actor, action="request.file_add", entity_type="print_request", entity_id=r.id,
                  summary=f"Archivo {name} añadido a {code_of(r.number)}", data={"size": len(data)})
     db.commit()
-    db.refresh(f)
+    db.refresh(f, ["created_at"])
     return RequestFileOut.model_validate(f)
 
 
@@ -385,7 +413,7 @@ def delete_file(request_id: uuid.UUID, file_id: uuid.UUID, actor: Actor = Depend
 @router.post("/{request_id}/status", response_model=RequestOut)
 def change_status(request_id: uuid.UUID, body: RequestStatusChange, request: Request, bg: BackgroundTasks,
                   actor: Actor = Depends(STAFF), db: Session = Depends(get_db)):
-    r = _load(db, request_id)
+    r = _load(db, request_id, lock=True)
     if body.status not in TRANSITIONS.get(r.status, set()):
         raise HTTPException(status.HTTP_409_CONFLICT,
                             f"No se puede pasar de «{STATUS_LABEL[r.status]}» a «{STATUS_LABEL[body.status]}»")
@@ -421,7 +449,7 @@ def change_status(request_id: uuid.UUID, body: RequestStatusChange, request: Req
 def set_progress(request_id: uuid.UUID, body: RequestProgress, request: Request, bg: BackgroundTasks,
                  actor: Actor = Depends(STAFF), db: Session = Depends(get_db)):
     """Avance de la impresión que informa el taller (no se lee de la impresora)."""
-    r = _load(db, request_id)
+    r = _load(db, request_id, lock=True)
     if r.status != S.printing:
         raise HTTPException(status.HTTP_409_CONFLICT, "Solo se informa avance mientras se imprime")
     r.progress_pct = body.progress_pct

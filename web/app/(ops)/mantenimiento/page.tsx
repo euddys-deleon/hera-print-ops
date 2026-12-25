@@ -98,7 +98,7 @@ export default function Maintenance() {
       <section className="mt-10">
         <h2 className="h-cond text-2xl">Historial</h2>
         {logs.length === 0 ? <p className="mt-3 text-pla-dim">Todavía no hay mantenimientos registrados.</p> : (
-          <div className="mt-3 overflow-x-auto rounded-[6px] border border-plum-700">
+          <div className="mt-3 relative overflow-x-auto rounded-[6px] border border-plum-700">
             <table className="w-full min-w-[44rem] text-sm">
               <thead className="bg-plum-900 text-left text-pla-dim">
                 <tr><th className="px-4 py-2.5 font-normal">Fecha</th><th className="px-4 py-2.5 font-normal">Máquina</th>

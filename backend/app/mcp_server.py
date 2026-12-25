@@ -116,7 +116,7 @@ def build_mcp() -> MCPServer:
     @mcp.tool(title="Resumen del panel", annotations=READ)
     def resumen_panel() -> dict[str, Any]:
         """Panel de operaciones: impresoras por estado, inventario total, reservado, disponible,
-        bobinas bajas y valor del inventario en RD$. Los módulos aún no construidos vienen como no disponibles."""
+        bobinas bajas y valor del inventario en RD$. Lo que la clave no puede ver viene como no disponible."""
         with SessionLocal() as db:
             a = _actor(db, Perm.DASHBOARD_VIEW)
             return _call(lambda: dash_r.dashboard(actor=a, db=db))

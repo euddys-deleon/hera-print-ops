@@ -1,5 +1,6 @@
 """Solicitudes de impresión: registro, privacidad, cola, fases y adjuntos."""
 
+from app.config import get_settings
 from app.models import Role
 from tests.conftest import PASSWORD
 
@@ -43,7 +44,8 @@ def test_registro_valida_y_no_duplica(client):
     assert r.status_code == 422
 
 
-def test_registro_limitado_por_red(client):
+def test_registro_limitado_por_red(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "trusted_proxy_hops", 1)
     for i in range(5):
         registrar(client, f"u{i}@cliente.com")
     r = client.post("/api/auth/register", json={

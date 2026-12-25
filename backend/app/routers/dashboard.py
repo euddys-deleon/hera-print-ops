@@ -1,5 +1,5 @@
-"""Indicadores del dashboard. Solo datos reales de la base; lo que aún no existe
-(trabajos, solicitudes) se informa como no disponible, nunca como cero inventado."""
+"""Indicadores del dashboard. Solo datos reales de la base; lo que quien consulta no puede
+ver se informa como no disponible, nunca como cero inventado."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from ..clock import local_date
 from ..db import get_db
+from ..config import get_settings
 from ..deps import Actor, require
 from ..models import (
     AuditLog,
@@ -19,6 +21,8 @@ from ..models import (
     MaterialType,
     MovementKind,
     Printer,
+    PrintRequest,
+    RequestStatus,
     Spool,
     SpoolStatus,
 )
@@ -30,7 +34,46 @@ from .printers import display_state
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
-PENDING_MODULE = {"available": False, "phase": 2, "reason": "Se habilita con el módulo de proyectos y cola (Fase 2)"}
+# Lo que cualquiera con acceso al panel puede ver de la bitácora: lo que pasa con máquinas y
+# material. Cuentas, claves, conexiones, tarifas y proyectos exigen `audit:view`.
+SHOP_ENTITIES = ("printer", "spool", "material_type", "maintenance_task")
+# Entrar y salir no es actividad del taller; sigue completo en GET /api/audit.
+SESSION_ACTIONS = ("auth.login", "auth.logout")
+S = RequestStatus
+TO_DECIDE = (S.received, S.reviewing)
+QUEUED = (S.approved, S.queued)
+IN_PRODUCTION = (S.printing, S.post_processing)
+
+
+def _activity(db: Session, actor: Actor) -> list[AuditLog]:
+    stmt = select(AuditLog).where(AuditLog.action.not_in(SESSION_ACTIONS))
+    if not actor.can(Perm.AUDIT_VIEW):
+        entities = SHOP_ENTITIES
+        if actor.can(Perm.REQUESTS_WORK):
+            entities += ("print_request",)
+        # El costo de una solicitud es privado aunque la solicitud no lo sea.
+        stmt = stmt.where(AuditLog.entity_type.in_(entities), AuditLog.action.not_in(("request.cost", "request.internal")))
+    return list(db.scalars(stmt.order_by(AuditLog.id.desc()).limit(12)))
+
+
+def _queue(db: Session, actor: Actor) -> dict:
+    """Estado real de la cola, para quien trabaja con ella."""
+    if not (actor.can(Perm.REQUESTS_WORK) or actor.can(Perm.REQUESTS_MANAGE)):
+        return {"available": False, "reason": "La cola la ve el equipo de producción"}
+    n = dict(db.execute(select(PrintRequest.status, func.count()).group_by(PrintRequest.status)).all())
+    late = db.scalar(select(func.count()).select_from(PrintRequest).where(
+        PrintRequest.needed_by < local_date(), PrintRequest.status.in_((*TO_DECIDE, *QUEUED, *IN_PRODUCTION))))
+    running = db.scalars(select(PrintRequest).where(PrintRequest.status.in_(IN_PRODUCTION))
+                         .options(selectinload(PrintRequest.printer))
+                         .order_by(PrintRequest.internal_priority.desc(), PrintRequest.created_at).limit(6)).all()
+    return {
+        "available": True,
+        "to_decide": sum(n.get(s, 0) for s in TO_DECIDE), "queued": sum(n.get(s, 0) for s in QUEUED),
+        "in_production": sum(n.get(s, 0) for s in IN_PRODUCTION), "ready": n.get(S.ready, 0), "late": late or 0,
+        "running": [{"id": str(r.id), "code": f"S-{r.number:04d}", "title": r.title, "status": r.status.value,
+                     "process": r.process.value, "progress_pct": r.progress_pct,
+                     "printer_name": r.printer.name if r.printer else None} for r in running],
+    }
 
 
 def _money(x: Decimal) -> str:
@@ -80,7 +123,7 @@ def dashboard(actor: Actor = Depends(require(Perm.DASHBOARD_VIEW)), db: Session 
         .group_by(InventoryMovement.kind)).all()
     cost = {k.value: {"grams": str(Decimal(g).quantize(Decimal('0.01'))), "cost": _money(c)} for k, c, g in cost_rows}
 
-    activity = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(15)).all()
+    activity = _activity(db, actor)
     movements = db.execute(
         select(InventoryMovement, Spool.code).join(Spool).order_by(InventoryMovement.id.desc()).limit(10)).all()
 
@@ -88,8 +131,7 @@ def dashboard(actor: Actor = Depends(require(Perm.DASHBOARD_VIEW)), db: Session 
         "generated_at": now.isoformat(),
         "printers": {"registered": active_total, "by_state": dict(by_state),
                      "unverified_note": "Una impresora sin prueba de conexión no se cuenta como disponible"},
-        "jobs": PENDING_MODULE,
-        "requests": PENDING_MODULE,
+        "requests": _queue(db, actor),
         "materials": {
             "spools_active": sum(1 for o in outs if o.remaining_g > 0),
             "remaining_g": str(totals["remaining_g"]),
@@ -106,10 +148,9 @@ def dashboard(actor: Actor = Depends(require(Perm.DASHBOARD_VIEW)), db: Session 
             "material_types": db.scalar(select(func.count()).select_from(MaterialType)),
         },
         "economics": {
-            "currency": spools[0].currency if spools else "DOP",
+            "currency": spools[0].currency if spools else get_settings().currency,
             "inventory_value": _money(totals["value"]),
             "last_30_days": cost,
-            "production_cost": PENDING_MODULE,
         },
         "activity": [AuditOut.model_validate(a).model_dump(mode="json") for a in activity],
         "recent_movements": [{"id": m.id, "spool_code": code, "kind": m.kind.value, "quantity_g": str(m.quantity_g),

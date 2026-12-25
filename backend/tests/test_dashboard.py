@@ -7,7 +7,8 @@ def test_dashboard_vacio_no_inventa(client, login):
     h = login(Role.viewer)
     d = client.get("/api/dashboard", headers=h).json()
     assert d["printers"]["registered"] == 0
-    assert d["jobs"]["available"] is False  # módulo aún no existe: no se muestra un cero inventado
+    # Quien solo consulta no ve la cola: se dice, no se muestra un cero inventado.
+    assert d["requests"]["available"] is False and "queued" not in d["requests"]
     assert d["materials"]["remaining_g"] == "0"
     assert d["economics"]["inventory_value"] == "0.00"
 

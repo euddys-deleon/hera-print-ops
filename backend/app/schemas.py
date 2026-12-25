@@ -4,10 +4,11 @@ import ipaddress
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, ClassVar
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
+from .clock import local_date
 from .models import (
     Capability,
     CapabilityState,
@@ -31,6 +32,20 @@ from .models import (
 
 Name = Annotated[str, Field(min_length=1, max_length=80)]
 HexColor = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+
+
+class Patch(BaseModel):
+    """Edición parcial. Omitir un campo lo deja igual; enviarlo vacío (null) solo vale
+    para los opcionales. Los de `_required` se rechazan aquí, no con un error de la base."""
+
+    _required: ClassVar[tuple[str, ...]] = ()
+
+    @model_validator(mode="after")
+    def _no_nulls(self):
+        empty = [f for f in self._required if f in self.model_fields_set and getattr(self, f) is None]
+        if empty:
+            raise ValueError(f"No puede quedar vacío: {', '.join(empty)}")
+        return self
 
 
 class ORM(BaseModel):
@@ -59,7 +74,9 @@ class UserOut(ORM):
     active_sessions: int | None = None
 
 
-class UserUpdate(BaseModel):
+class UserUpdate(Patch):
+    _required = ("full_name", "role", "is_active")
+
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     role: Role | None = None
     department: str | None = Field(default=None, max_length=120)
@@ -131,7 +148,8 @@ def _validate_ip(v: str | None) -> str | None:
         return None
     ip = ipaddress.ip_address(v)
     # Las impresoras solo se registran en redes privadas: nunca se exponen a Internet.
-    if not (ip.is_private or ip.is_loopback or ip.is_link_local):
+    # Loopback y enlace local (169.254.x.x, metadatos de la nube) son el propio servidor, no una máquina.
+    if not ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified:
         raise ValueError("La IP de la impresora debe ser de una red privada (LAN)")
     return str(ip)
 
@@ -173,7 +191,10 @@ class PrinterCreate(PrinterBase):
     credentials: PrinterCredentials | None = None
 
 
-class PrinterUpdate(BaseModel):
+class PrinterUpdate(Patch):
+    _required = ("name", "manufacturer", "model", "color_channels", "has_camera", "technologies",
+                 "compatible_materials", "specs", "operational_status")
+
     name: Name | None = None
     manufacturer: Name | None = None
     model: Name | None = None
@@ -265,7 +286,7 @@ class MaterialTypeIn(BaseModel):
     code: Annotated[str, Field(min_length=2, max_length=24, pattern=r"^[A-Za-z0-9+\-_. ]+$")]
     name: Annotated[str, Field(min_length=2, max_length=80)]
     density_g_cm3: Decimal | None = Field(default=None, gt=0, le=30)
-    min_stock_g: Decimal | None = Field(default=None, ge=0)
+    min_stock_g: Decimal | None = Field(default=None, ge=0, le=1_000_000)
 
 
 class MaterialTypeOut(ORM):
@@ -288,13 +309,15 @@ class SpoolCreate(BaseModel):
     purchased_on: date | None = None
     supplier: str | None = Field(default=None, max_length=120)
     location: str | None = Field(default=None, max_length=80)
-    low_stock_threshold_g: Decimal | None = Field(default=None, ge=0)
+    low_stock_threshold_g: Decimal | None = Field(default=None, ge=0, le=50000)
     compatible_printer_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
     notes: str | None = Field(default=None, max_length=4000)
 
 
-class SpoolUpdate(BaseModel):
+class SpoolUpdate(Patch):
     """Campos descriptivos. El peso y el precio no se editan: se corrigen con movimientos."""
+
+    _required = ("brand", "color_name", "status")
 
     brand: str | None = Field(default=None, min_length=1, max_length=80)
     color_name: str | None = Field(default=None, min_length=1, max_length=60)
@@ -302,7 +325,7 @@ class SpoolUpdate(BaseModel):
     empty_spool_weight_g: Decimal | None = Field(default=None, ge=0, le=5000)
     supplier: str | None = Field(default=None, max_length=120)
     location: str | None = Field(default=None, max_length=80)
-    low_stock_threshold_g: Decimal | None = Field(default=None, ge=0)
+    low_stock_threshold_g: Decimal | None = Field(default=None, ge=0, le=50000)
     compatible_printer_ids: list[uuid.UUID] | None = None
     notes: str | None = Field(default=None, max_length=4000)
     status: SpoolStatus | None = None
@@ -337,7 +360,7 @@ class SpoolOut(BaseModel):
 
 class MovementIn(BaseModel):
     kind: MovementKind
-    grams: Decimal = Field(description="Positivo; en ajustes lleva signo")
+    grams: Decimal = Field(ge=-50000, le=50000, description="Positivo; en ajustes lleva signo")
     reason: str | None = Field(default=None, max_length=300)
 
 
@@ -430,7 +453,9 @@ class IntegrationIn(BaseModel):
     enabled: bool = True
 
 
-class IntegrationUpdate(BaseModel):
+class IntegrationUpdate(Patch):
+    _required = ("name", "base_url", "auth_type", "events", "enabled")
+
     name: str | None = Field(default=None, min_length=2, max_length=80)
     base_url: str | None = Field(default=None, min_length=8, max_length=500)
     auth_type: IntegrationAuth | None = None
@@ -596,6 +621,19 @@ class RequestCreate(BaseModel):
     process: RequestProcess = RequestProcess.print_3d
     laser_operation: LaserOperation | None = None
 
+    @field_validator("title", "color", mode="before")
+    @classmethod
+    def _trim(cls, v):
+        # Sin espacios sobrantes; un texto de solo espacios no cumple la longitud mínima.
+        return " ".join(v.split()) if isinstance(v, str) else v
+
+    @field_validator("needed_by")
+    @classmethod
+    def _not_past(cls, v: date | None) -> date | None:
+        if v is not None and v < local_date():
+            raise ValueError("La fecha en que lo necesita ya pasó")
+        return v
+
     @model_validator(mode="after")
     def _laser(self):
         if self.process == RequestProcess.laser and self.laser_operation is None:
@@ -665,6 +703,7 @@ class RequestOut(BaseModel):
     requester: RequesterOut | None = None
     internal_priority: int | None = None
     internal_notes: str | None = None
+    is_mine: bool = False                   # la pidió quien consulta
 
 
 class RequestStatusChange(BaseModel):
@@ -764,7 +803,9 @@ class MaintenanceTaskIn(BaseModel):
     interval_days: int = Field(ge=1, le=3650)
 
 
-class MaintenanceTaskUpdate(BaseModel):
+class MaintenanceTaskUpdate(Patch):
+    _required = ("name", "interval_days", "is_active")
+
     name: str | None = Field(default=None, min_length=2, max_length=120)
     instructions: str | None = Field(default=None, max_length=4000)
     interval_days: int | None = Field(default=None, ge=1, le=3650)

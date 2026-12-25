@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { useConfirm } from "@/components/Confirm";
 import { can, useSession } from "@/components/Shell";
 import { STATUS_LABEL, StatusBadge } from "@/components/RequestBits";
 import { Button, Field, inputCls, Notice } from "@/components/ui";
@@ -77,6 +78,7 @@ const clean = (m: string) => m.replace(/^[^:]*:\s*/, "").replace(/^Value error,\
 export default function RequestSyncPage() {
   const { id } = useParams<{ id: string }>();
   const session = useSession();
+  const confirm = useConfirm();
   const [conn, setConn] = useState<Integration | null>(null);
   const [catalog, setCatalog] = useState<RequestSyncCatalog | null>(null);
   const [cfg, setCfg] = useState<RequestSyncConfig | null>(null);
@@ -152,7 +154,7 @@ export default function RequestSyncPage() {
     await run();
   });
   const stop = () => act("stop", async () => {
-    if (!window.confirm("¿Dejar de sincronizar? Las solicitudes ya importadas siguen en HERA.")) return;
+    if (!(await confirm({ title: "¿Dejar de sincronizar?", body: "Las solicitudes ya importadas siguen en HERA, pero dejarán de actualizarse en la herramienta.", action: "Dejar de sincronizar" }))) return;
     await api(`/integrations/connections/${id}/request-sync`, { method: "DELETE" });
     setCfg(null);
     setLinks([]);
@@ -344,7 +346,7 @@ function PreviewTable({ p }: { p: SyncPreview }) {
         <p className="mt-1 text-sm text-pause">Estados sin traducir (se agregaron arriba como «Recibida»; revíselos): {p.unmapped_status.join(", ")}</p>
       )}
       {p.items.length > 0 && (
-        <div className="mt-3 overflow-x-auto">
+        <div className="mt-3 relative overflow-x-auto">
           <table className="w-full min-w-[40rem] text-sm">
             <thead><tr className="text-left text-pla-dim">
               {["Id", "Título", "Cant.", "Color", "Estado allá", "En HERA", "Pide"].map((h) => <th key={h} className="py-1 pr-3 font-normal">{h}</th>)}
@@ -375,7 +377,7 @@ function LinksTable({ links }: { links: SyncLink[] }) {
     <section aria-labelledby="vinculadas">
       <h2 id="vinculadas" className="h-cond text-2xl">Solicitudes vinculadas</h2>
       {links.length === 0 ? <p className="mt-2 text-pla-dim">Todavía no hay solicitudes vinculadas. Use «Sincronizar ahora» para traer las primeras.</p> : (
-        <div className="mt-3 overflow-x-auto">
+        <div className="mt-3 relative overflow-x-auto">
           <table className="w-full min-w-[40rem] text-sm">
             <thead><tr className="text-left text-pla-dim">
               {["Solicitud", "En HERA", "Id allá", "Estado allá", "Envío"].map((h) => <th key={h} className="py-1 pr-3 font-normal">{h}</th>)}

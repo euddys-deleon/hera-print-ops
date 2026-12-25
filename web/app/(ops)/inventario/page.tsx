@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { can, useSession } from "@/components/Shell";
 import SpoolRing from "@/components/SpoolRing";
-import { Button, Field, inputCls, Modal, Notice } from "@/components/ui";
+import { Button, Empty, Field, inputCls, Loading, Modal, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
-import { grams, MOVEMENT, rd, when } from "@/lib/format";
+import { grams, MOVEMENT, rd, today, when } from "@/lib/format";
 import type { MaterialType, Movement, Spool } from "@/lib/types";
 
 interface Reservation { id: string; grams: string; status: string; reference_type: string | null; reference_id: string | null; note: string | null; created_at: string }
@@ -30,6 +30,7 @@ export default function Inventory() {
     if (lowOnly) q.set("low_only", "true");
     api<Spool[]>(`/spools?${q}`).then((s) => {
       setSpools(s);
+      setError(null);
       setOpen((cur) => (cur ? s.find((x) => x.id === cur.id) ?? null : null));
     }).catch((e) => setError(e.message));
     api<MaterialType[]>("/material-types").then(setTypes).catch(() => undefined);
@@ -66,9 +67,14 @@ export default function Inventory() {
 
       {error && <div className="mt-4"><Notice kind="error">{error}</Notice></div>}
       {!spools ? (
-        <p className="mt-8 text-pla-dim" aria-busy="true">Cargando inventario…</p>
+        !error && <Loading text="Cargando inventario…" />
       ) : spools.length === 0 ? (
-        <p className="mt-10 text-pla-dim">{material || lowOnly ? "Ninguna bobina coincide con el filtro." : "Registre la primera bobina para empezar a controlar el consumo."}</p>
+        material || lowOnly ? <p className="mt-10 text-pla-dim">Ninguna bobina coincide con el filtro.</p> : (
+          <Empty title="Aún no hay bobinas"
+            action={manage && types.length > 0 && <Button variant="primary" onClick={() => setCreating(true)}>Registrar la primera bobina</Button>}>
+            {types.length === 0 ? "Primero cree un tipo de material (por ejemplo PLA) y después registre la bobina." : "Con su peso y su precio, HERA lleva el consumo y el costo por gramo."}
+          </Empty>
+        )
       ) : (
         <ul className="mt-6 divide-y divide-plum-800 border-y border-plum-700">
           {spools.map((s) => (
@@ -131,7 +137,7 @@ function SpoolForm({ types, onDone }: { types: MaterialType[]; onDone: () => voi
       <Field label="Filamento neto inicial (g)"><input name="initial" type="number" step="0.1" min="1" required defaultValue={1000} className={inputCls} /></Field>
       <Field label="Bobina vacía (g)" hint="Permite conciliar pesando en báscula"><input name="empty" type="number" step="0.1" min="0" className={inputCls} /></Field>
       <Field label="Precio de compra (RD$)" hint="El costo por gramo se calcula de este precio"><input name="price" type="number" step="0.01" min="0" required className={inputCls} /></Field>
-      <Field label="Fecha de compra"><input name="purchased_on" type="date" className={inputCls} /></Field>
+      <Field label="Fecha de compra"><input name="purchased_on" type="date" max={today()} className={inputCls} /></Field>
       <Field label="Proveedor"><input name="supplier" className={inputCls} /></Field>
       <Field label="Ubicación"><input name="location" className={inputCls} placeholder="Estante A2" /></Field>
       <Field label="Alerta por debajo de (g)" hint="Vacío: 100 g"><input name="threshold" type="number" min="0" className={inputCls} /></Field>
@@ -204,13 +210,13 @@ function SpoolDetail({ spool: s, manage, onChange }: { spool: Spool; manage: boo
             run(() => api(`/spools/${s.id}/movements`, { json: { kind: f.get("kind"), grams: f.get("grams"), reason: f.get("reason") || null } }), "Movimiento registrado", form);
           }}>
             <h3 className="font-semibold">Registrar movimiento</h3>
-            <select name="kind" className={inputCls}>
+            <Field label="Tipo"><select name="kind" className={inputCls}>
               <option value="consumption">Consumo</option><option value="waste">Desperdicio</option>
               <option value="loss">Pérdida</option><option value="recovery">Filamento recuperado</option>
               <option value="adjustment">Ajuste (con signo)</option>
-            </select>
-            <input name="grams" type="number" step="0.01" required placeholder="Gramos" className={inputCls} />
-            <input name="reason" placeholder="Motivo (obligatorio en ajustes)" className={inputCls} />
+            </select></Field>
+            <Field label="Gramos"><input name="grams" type="number" step="0.01" min={-50000} max={50000} required className={inputCls} /></Field>
+            <Field label="Motivo" hint="Obligatorio en ajustes"><input name="reason" maxLength={300} className={inputCls} /></Field>
             <Button>Registrar</Button>
           </form>
           <div className="space-y-6">
@@ -220,8 +226,8 @@ function SpoolDetail({ spool: s, manage, onChange }: { spool: Spool; manage: boo
               run(() => api("/reservations", { json: { spool_id: s.id, grams: f.get("grams"), note: f.get("note") || null, reference_type: "manual" } }), "Material reservado", form);
             }}>
               <h3 className="font-semibold">Reservar material</h3>
-              <input name="grams" type="number" step="0.01" min="0.01" required placeholder="Gramos" className={inputCls} />
-              <input name="note" placeholder="Para qué trabajo" className={inputCls} />
+              <Field label="Gramos"><input name="grams" type="number" step="0.01" min="0.01" required className={inputCls} /></Field>
+              <Field label="Para qué trabajo"><input name="note" maxLength={300} className={inputCls} /></Field>
               <Button>Reservar</Button>
             </form>
             {s.empty_spool_weight_g && (
@@ -231,7 +237,7 @@ function SpoolDetail({ spool: s, manage, onChange }: { spool: Spool; manage: boo
                 run(() => api(`/spools/${s.id}/weigh`, { json: { gross_weight_g: f.get("gross") } }), "Existencia conciliada con la báscula", form);
               }}>
                 <h3 className="font-semibold">Conciliar con báscula</h3>
-                <input name="gross" type="number" step="0.1" min="1" required placeholder={`Peso bruto (bobina vacía ${s.empty_spool_weight_g} g)`} className={inputCls} />
+                <Field label="Peso bruto (g)" hint={`La bobina vacía pesa ${s.empty_spool_weight_g} g`}><input name="gross" type="number" step="0.1" min="1" required className={inputCls} /></Field>
                 <Button>Ajustar al peso medido</Button>
               </form>
             )}
@@ -244,9 +250,20 @@ function SpoolDetail({ spool: s, manage, onChange }: { spool: Spool; manage: boo
           <h3 className="font-semibold">Reservas activas</h3>
           <ul className="mt-2 divide-y divide-plum-800 text-sm">
             {res.map((r) => (
-              <li key={r.id} className="flex items-center justify-between gap-3 py-2">
-                <span>{grams(r.grams)} · {r.note ?? r.reference_id ?? "sin referencia"}</span>
-                {manage && <Button onClick={() => run(() => api(`/reservations/${r.id}/release`, { method: "POST" }), "Reserva liberada")}>Liberar</Button>}
+              <li key={r.id} className="flex flex-wrap items-end justify-between gap-3 py-3">
+                <span className="self-center">{grams(r.grams)} · {r.note ?? r.reference_id ?? "sin referencia"}</span>
+                {manage && (
+                  // Consumir descuenta lo que se usó de verdad y cierra la reserva; liberar la devuelve sin gastar.
+                  <form className="flex items-end gap-2" onSubmit={(e) => {
+                    e.preventDefault();
+                    const used = new FormData(e.currentTarget).get("used");
+                    run(() => api(`/reservations/${r.id}/consume`, { json: { actual_grams: used } }), "Consumo registrado y reserva cerrada");
+                  }}>
+                    <Field label="Usado (g)" className="w-24"><input name="used" type="number" step="0.01" min="0.01" max={50000} required defaultValue={Number(r.grams)} className={inputCls} /></Field>
+                    <Button>Consumir</Button>
+                    <Button type="button" onClick={() => run(() => api(`/reservations/${r.id}/release`, { method: "POST" }), "Reserva liberada")}>Liberar</Button>
+                  </form>
+                )}
               </li>
             ))}
           </ul>
@@ -257,7 +274,7 @@ function SpoolDetail({ spool: s, manage, onChange }: { spool: Spool; manage: boo
         <h3 className="font-semibold">Historial</h3>
         <ol className="mt-2 divide-y divide-plum-800 text-sm">
           {moves.map((m) => (
-            <li key={m.id} className="grid grid-cols-[8rem_6rem_5.5rem_1fr] gap-3 py-2">
+            <li key={m.id} className="grid grid-cols-[1fr_auto] gap-x-3 py-2 sm:grid-cols-[8rem_6rem_5.5rem_1fr]">
               <time className="text-plum-400" dateTime={m.created_at}>{when(m.created_at)}</time>
               <span>{MOVEMENT[m.kind] ?? m.kind}</span>
               <span className={`text-right ${Number(m.quantity_g) < 0 ? "text-pause" : "text-ok"}`}>{Number(m.quantity_g) > 0 ? "+" : ""}{grams(m.quantity_g)}</span>

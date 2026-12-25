@@ -101,8 +101,10 @@ export interface Movement {
 export interface Dashboard {
   generated_at: string;
   printers: { registered: number; by_state: Record<string, number> };
-  jobs: { available: boolean; reason?: string };
-  requests: { available: boolean; reason?: string };
+  requests: { available: false; reason: string } | {
+    available: true; to_decide: number; queued: number; in_production: number; ready: number; late: number;
+    running: { id: string; code: string; title: string; status: RequestStatus; process: "print_3d" | "laser"; progress_pct: number; printer_name: string | null }[];
+  };
   materials: {
     spools_active: number;
     remaining_g: string;
@@ -116,7 +118,6 @@ export interface Dashboard {
     currency: string;
     inventory_value: string;
     last_30_days: Record<string, { grams: string; cost: string }>;
-    production_cost: { available: boolean; reason?: string };
   };
   activity: { id: number; at: string; action: string; summary: string }[];
   recent_movements: { id: number; spool_code: string; kind: string; quantity_g: string; reason: string | null; created_at: string }[];
@@ -231,6 +232,7 @@ export interface PrintRequest {
   requester_name: string | null;
   requester: { id: string; full_name: string; email: string; company: string | null; job_title: string | null; department: string | null } | null;
   internal_priority: number | null;
+  is_mine: boolean;
   internal_notes: string | null;
 }
 
