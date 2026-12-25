@@ -24,7 +24,7 @@ Dos avisos:
 | API | FastAPI, SQLAlchemy 2, Alembic, Python 3.13; servidor MCP en `/mcp` |
 | Datos | PostgreSQL 16; auditoría e inventario de solo inserción, protegidos por disparadores |
 | Despliegue | Docker Compose (servidor propio) o Vercel + Supabase (nube provisional) |
-| Integración continua | ruff, pytest, pip-audit, npm audit, tsc, eslint, build |
+| Integración continua | ruff, pytest, pip-audit, tsc, eslint, build |
 
 El navegador solo habla con la web, que reenvía `/api` y `/mcp` a la API. Los cinco roles (administración, responsable de producción, operación, solicitante, solo lectura) se comprueban en el servidor.
 
